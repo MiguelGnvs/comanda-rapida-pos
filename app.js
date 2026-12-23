@@ -737,3 +737,169 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   });
 }
+
+// =========================================================
+// INICIO MODULO IMPRESORA TERMICA BT (FRM-5809 / 58mm BLE)
+// =========================================================
+const BT_PRINTER_STATE = {
+  device: null,
+  server: null,
+  characteristic: null
+};
+
+function setBtStatus(text) {
+  const el = document.getElementById("btPrinterStatus");
+  if (el) el.textContent = `BT: ${text}`;
+}
+
+function encodeAsciiEscPos(str = "") {
+  const clean = String(str)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, " ");
+  return new TextEncoder().encode(clean);
+}
+
+function buildKitchenEscPosBuffer(order = {}) {
+  const ESC = 0x1b;
+  const chunks = [];
+  const pushBytes = (...b) => chunks.push(new Uint8Array(b));
+  const pushText = (t) => chunks.push(encodeAsciiEscPos(t));
+
+  pushBytes(ESC, 0x40);
+  pushBytes(ESC, 0x61, 0x01);
+  pushBytes(ESC, 0x45, 0x01);
+  pushText("COMANDA RAPIDA\n");
+  pushBytes(ESC, 0x45, 0x00);
+  pushText("PRUEBA FRM-5809\n");
+  pushText("--------------------------------\n");
+
+  pushBytes(ESC, 0x61, 0x00);
+  pushText(`Orden: #${order.number ?? "001"}\n`);
+  if (order.time) pushText(`Hora: ${order.time}\n`);
+  if (order.customer) pushText(`Nota: ${order.customer}\n`);
+  pushText("--------------------------------\n");
+
+  const items = Array.isArray(order.items) ? order.items : [];
+  for (const item of items) {
+    pushBytes(ESC, 0x45, 0x01);
+    pushText(`${item.qty || 1}x ${item.name || "Producto"}\n`);
+    pushBytes(ESC, 0x45, 0x00);
+    if (item.notes) {
+      pushText(`   * ${item.notes}\n`);
+    }
+  }
+
+  pushText("--------------------------------\n");
+  pushText("\n\n\n");
+
+  const totalLen = chunks.reduce((sum, c) => sum + c.length, 0);
+  const buffer = new Uint8Array(totalLen);
+  let offset = 0;
+  for (const c of chunks) {
+    buffer.set(c, offset);
+    offset += c.length;
+  }
+  return buffer;
+}
+
+async function sendEscPosInChunks(characteristic, data, chunkSize = 20) {
+  for (let i = 0; i < data.length; i += chunkSize) {
+    const slice = data.slice(i, i + chunkSize);
+    if (characteristic.properties.writeWithoutResponse) {
+      await characteristic.writeValueWithoutResponse(slice);
+    } else {
+      await characteristic.writeValue(slice);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+async function connectAndFindWriteChar() {
+  if (
+    BT_PRINTER_STATE.device &&
+    BT_PRINTER_STATE.device.gatt &&
+    BT_PRINTER_STATE.device.gatt.connected &&
+    BT_PRINTER_STATE.characteristic
+  ) {
+    return BT_PRINTER_STATE.characteristic;
+  }
+
+  setBtStatus("buscando...");
+  const device = await navigator.bluetooth.requestDevice({
+    acceptAllDevices: true,
+    optionalServices: [
+      "000018f0-0000-1000-8000-00805f9b34fb",
+      "e7810a71-73ae-499d-8c15-faa9aef0c3f2",
+      "49535343-fe7d-4ae5-8fa9-9fafd205e455"
+    ]
+  });
+
+  device.addEventListener("gattserverdisconnected", () => {
+    BT_PRINTER_STATE.characteristic = null;
+    setBtStatus("desconectada");
+  });
+
+  setBtStatus("conectando...");
+  const server = await device.gatt.connect();
+  const services = await server.getPrimaryServices();
+
+  let writeChar = null;
+  for (const service of services) {
+    const characteristics = await service.getCharacteristics();
+    for (const ch of characteristics) {
+      if (ch.properties.write || ch.properties.writeWithoutResponse) {
+        writeChar = ch;
+        break;
+      }
+    }
+    if (writeChar) break;
+  }
+
+  if (!writeChar) {
+    throw new Error("No se encontro caracteristica BLE de escritura en la impresora.");
+  }
+
+  BT_PRINTER_STATE.device = device;
+  BT_PRINTER_STATE.server = server;
+  BT_PRINTER_STATE.characteristic = writeChar;
+  setBtStatus(device.name || "conectada");
+  return writeChar;
+}
+
+async function printKitchenOrderBT(order) {
+  if (!navigator.bluetooth) {
+    alert("Web Bluetooth no disponible en este navegador. Usa Chrome en Android.");
+    return;
+  }
+
+  try {
+    const ch = await connectAndFindWriteChar();
+    const payload = buildKitchenEscPosBuffer(order);
+    await sendEscPosInChunks(ch, payload, 20);
+    alert("Comanda enviada a la impresora.");
+  } catch (err) {
+    setBtStatus("error");
+    alert(`Error BT: ${err && err.message ? err.message : err}`);
+  }
+}
+
+(function initBtTestButton() {
+  const btn = document.getElementById("btnTestPrinter");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    const sampleOrder = {
+      number: String(estado.correlativo).padStart(3, "0"),
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      customer: "Prueba de despacho",
+      items: [
+        { qty: 2, name: "Perro caliente normal", notes: "Sin cebolla" },
+        { qty: 1, name: "Hamburguesa clásica", notes: "" }
+      ]
+    };
+    printKitchenOrderBT(sampleOrder);
+  });
+})();
+// =========================================================
+// FIN MODULO IMPRESORA TERMICA BT (FRM-5809 / 58mm BLE)
+// =========================================================
