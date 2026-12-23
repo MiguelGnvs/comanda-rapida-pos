@@ -1,10 +1,15 @@
 const MENU_INICIAL = [
   { id: 1, nombre: "Perro caliente normal", precioUsd: 1.5 },
   { id: 2, nombre: "Perro caliente con queso", precioUsd: 2.0 },
-  { id: 3, nombre: "Hamburguesa clásica", precioUsd: 6.0 },
-  { id: 4, nombre: "Hamburguesa especial", precioUsd: 7.0 },
-  { id: 5, nombre: "Nestea", precioUsd: 1.5 },
-  { id: 6, nombre: "Refresco 1 litro", precioUsd: 2.0 }
+  { id: 3, nombre: "Perro caliente Jumbo", precioUsd: 3.0 },
+  { id: 4, nombre: "Perro caliente Jumbo con queso", precioUsd: 4.0 },
+  { id: 5, nombre: "Perro caliente Jumbo especial", precioUsd: 5.0 },
+  { id: 6, nombre: "Perro caliente Jumbo especial con queso", precioUsd: 6.0 },
+  { id: 7, nombre: "Hamburguesa clásica", precioUsd: 6.0 },
+  { id: 8, nombre: "Hamburguesa especial", precioUsd: 7.0 },
+  { id: 9, nombre: "Maxiburger", precioUsd: 9.0 },
+  { id: 10, nombre: "Nestea", precioUsd: 1.5 },
+  { id: 11, nombre: "Refresco 1 litro", precioUsd: 2.0 }
 ];
 
 const METODOS_PAGO = [
