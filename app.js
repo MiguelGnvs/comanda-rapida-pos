@@ -822,6 +822,8 @@ const BT_PRINTER_STATE = {
   characteristic: null
 };
 
+const ANCHO_TICKET_SEGURO = 28;
+
 function encodeAsciiEscPos(str = "") {
   const clean = String(str)
     .normalize("NFD")
@@ -830,7 +832,7 @@ function encodeAsciiEscPos(str = "") {
   return new TextEncoder().encode(clean);
 }
 
-function envolverLineas(texto, ancho = ANCHO_TICKET) {
+function envolverLineas(texto, ancho = ANCHO_TICKET_SEGURO) {
   const palabras = String(texto || "").split(/\s+/).filter(Boolean);
   if (palabras.length === 0) return [""];
   const lineas = [];
@@ -858,69 +860,105 @@ function envolverLineas(texto, ancho = ANCHO_TICKET) {
   return lineas;
 }
 
-function buildOrderEscPosBuffer(orden = {}) {
+function buildOrderEscPosPackets(orden = {}) {
   const ESC = 0x1b;
-  const chunks = [];
-  const pushBytes = (...b) => chunks.push(new Uint8Array(b));
-  const pushLine = (t = "") => chunks.push(encodeAsciiEscPos(`${t}\n`));
-  const separador = "-".repeat(ANCHO_TICKET);
+  const GS = 0x1d;
+  const LF = 0x0a;
+  const packets = [];
 
-  // Reset + margen izquierdo 0 + alineación izquierda estándar
-  pushBytes(ESC, 0x40);
-  pushBytes(ESC, 0x61, 0x00);
-  pushBytes(0x1d, 0x4c, 0x00, 0x00);
+  const pushPacket = (bytes) => packets.push(new Uint8Array(bytes));
+  const pushLinePacket = (texto = "", opts = {}) => {
+    const {
+      bold = false,
+      doubleSize = false,
+      align = 0
+    } = opts;
 
-  pushBytes(ESC, 0x45, 0x01);
-  pushLine(`*** COMANDA #${orden.numero ?? ""} ***`);
-  pushBytes(ESC, 0x45, 0x00);
+    const seq = [
+      ESC, 0x40,
+      ESC, 0x61, align,
+      GS, 0x4c, 0x00, 0x00,
+      ESC, 0x45, bold ? 1 : 0,
+      GS, 0x21, doubleSize ? 0x11 : 0x00
+    ];
 
-  envolverLineas(`Hora: ${orden.hora || ""}`).forEach(pushLine);
-  envolverLineas(`Cliente/Nota: ${orden.cliente || "Sin especificar"}`).forEach(pushLine);
-  pushLine(separador);
+    const txtBytes = encodeAsciiEscPos(texto);
+    const full = new Uint8Array(seq.length + txtBytes.length + 1);
+    full.set(seq, 0);
+    full.set(txtBytes, seq.length);
+    full[full.length - 1] = LF;
+    packets.push(full);
+  };
+
+  pushPacket([ESC, 0x40, LF]);
+  pushLinePacket("====================", { align: 1, bold: true });
+  pushLinePacket(`COMANDA #${orden.numero ?? ""}`, { align: 1, bold: true, doubleSize: true });
+  pushLinePacket("====================", { align: 1, bold: true });
+  pushLinePacket("");
+
+  envolverLineas(`HORA: ${orden.hora || ""}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+    pushLinePacket(l, { bold: true })
+  );
+  envolverLineas(`CLIENTE: ${orden.cliente || "Sin especificar"}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+    pushLinePacket(l, { bold: true })
+  );
+  pushLinePacket("----------------------------");
 
   const items = Array.isArray(orden.items) ? orden.items : [];
-  for (const item of items) {
+  items.forEach((item, idx) => {
     const qty = item.cantidad ?? item.qty ?? 1;
     const nombre = item.nombre ?? item.name ?? "Producto";
-    const lineasItem = envolverLineas(`${qty}x ${nombre}`);
-    pushBytes(ESC, 0x45, 0x01);
-    lineasItem.forEach(pushLine);
-    pushBytes(ESC, 0x45, 0x00);
+    pushLinePacket(`ITEM ${idx + 1}:`, { bold: false });
+    envolverLineas(`${qty}x ${nombre}`, 16).forEach((l) =>
+      pushLinePacket(l, { bold: true, doubleSize: true })
+    );
     if (item.notes) {
-      envolverLineas(`  * ${item.notes}`).forEach(pushLine);
+      envolverLineas(`NOTA: ${item.notes}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+        pushLinePacket(l, { bold: false })
+      );
     }
-  }
-
-  pushLine(separador);
+    pushLinePacket(" - - - - - - - - - - - - - -");
+  });
 
   const totalUsd = Number(orden.totalUsd || 0).toFixed(2);
   const totalBs = Number(orden.totalBs || 0).toFixed(2);
-  envolverLineas(`Total: $${totalUsd} | Bs. ${totalBs}`).forEach(pushLine);
-  envolverLineas(`Tasa: ${Number(orden.tasa || estado.tasa).toFixed(2)}`).forEach(pushLine);
+  const tasa = Number(orden.tasa || estado.tasa).toFixed(2);
 
-  pushLine("\n\n\n");
+  pushLinePacket("====================", { align: 1, bold: true });
+  envolverLineas(`TOTAL USD: $${totalUsd}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+    pushLinePacket(l, { bold: true })
+  );
+  envolverLineas(`TOTAL BS: ${totalBs}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+    pushLinePacket(l, { bold: true })
+  );
+  envolverLineas(`TASA: ${tasa}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+    pushLinePacket(l, { bold: false })
+  );
+  pushLinePacket("====================", { align: 1, bold: true });
 
-  const totalLen = chunks.reduce((sum, c) => sum + c.length, 0);
-  const buffer = new Uint8Array(totalLen);
-  let offset = 0;
-  for (const c of chunks) {
-    buffer.set(c, offset);
-    offset += c.length;
-  }
-  return buffer;
+  pushLinePacket("");
+  pushLinePacket("");
+  pushLinePacket("");
+  pushLinePacket("");
+  pushPacket([ESC, 0x40]);
+
+  return packets;
 }
 
-async function sendEscPosInChunks(characteristic, data, chunkSize = 100) {
+async function writeSinglePacket(characteristic, packet) {
   const canWriteNoResp = Boolean(characteristic.properties.writeWithoutResponse);
-  for (let i = 0; i < data.length; i += chunkSize) {
-    const slice = data.slice(i, i + chunkSize);
+  const maxSlice = 60;
+
+  for (let i = 0; i < packet.length; i += maxSlice) {
+    const slice = packet.slice(i, i + maxSlice);
     if (canWriteNoResp) {
       await characteristic.writeValueWithoutResponse(slice);
     } else {
       await characteristic.writeValue(slice);
     }
-    await new Promise((resolve) => setTimeout(resolve, 45));
+    await new Promise((resolve) => setTimeout(resolve, 35));
   }
+  await new Promise((resolve) => setTimeout(resolve, 65));
 }
 
 async function connectAndFindWriteChar() {
@@ -982,8 +1020,10 @@ async function printKitchenOrderBT(orden) {
   imprimiendoBT = true;
   try {
     const ch = await connectAndFindWriteChar();
-    const payload = buildOrderEscPosBuffer(orden);
-    await sendEscPosInChunks(ch, payload, 100);
+    const packets = buildOrderEscPosPackets(orden);
+    for (const pkt of packets) {
+      await writeSinglePacket(ch, pkt);
+    }
     alert(`Comanda #${orden.numero} enviada a la impresora.`);
   } catch (err) {
     alert(`Error BT: ${err && err.message ? err.message : err}`);
