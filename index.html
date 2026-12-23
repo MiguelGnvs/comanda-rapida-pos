@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Comanda Rápida POS</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Comanda Rápida</h1>
+      <span id="estado-conexion" class="badge">Tasa cargada</span>
+    </div>
+    <div class="tasa-box">
+      <label for="input-tasa">Tasa (Bs/$):</label>
+      <input type="number" id="input-tasa" inputmode="decimal" step="0.01" min="0.01" />
+      <button id="btn-actualizar-tasa" type="button">Auto Tasa</button>
+      <button id="btn-abrir-cierre" type="button" class="btn-oscuro">Cierre del Día</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel-menu">
+      <h2>Menú</h2>
+      <div id="lista-productos" class="grid-productos"></div>
+    </section>
+
+    <aside class="panel-orden">
+      <h2>Pedido Actual (<span id="numero-comanda">#1</span>)</h2>
+
+      <div class="campo">
+        <label for="cliente-nombre">Cliente / Mesa / Nota</label>
+        <input type="text" id="cliente-nombre" placeholder="Ej: Mesa 2 o Para llevar" />
+      </div>
+
+      <div class="campo">
+        <div class="pagos-header">
+          <label>Formas de Pago</label>
+          <button id="btn-agregar-pago" type="button" class="btn-secundario btn-sm">+ Agregar pago</button>
+        </div>
+        <div id="lista-pagos" class="pagos-lista"></div>
+        <div class="pagos-resumen">
+          <span>Pagado: <strong id="total-pagado-usd">$0.00</strong></span>
+          <span id="estado-saldo">Resta: $0.00</span>
+        </div>
+      </div>
+
+      <ul id="lista-carrito" class="carrito-lista"></ul>
+
+      <div class="totales">
+        <div>Total USD: <strong id="total-usd">$0.00</strong></div>
+        <div>Total Bs.: <strong id="total-bs">Bs. 0.00</strong></div>
+      </div>
+
+      <div class="acciones-orden">
+        <button id="btn-limpiar-carrito" type="button" class="btn-secundario">Limpiar</button>
+        <button id="btn-registrar-pedido" type="button" class="btn-primario">Registrar / Imprimir</button>
+      </div>
+
+      <div id="vista-comanda" class="comanda-preview"></div>
+    </aside>
+  </main>
+
+  <div id="modal-cierre" class="modal oculto">
+    <div class="modal-contenido">
+      <h2>Cierre del Día</h2>
+      <div id="paso-pin">
+        <p>Ingresa la clave de cierre:</p>
+        <input type="password" id="input-pin" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Clave" />
+        <button id="btn-validar-pin" type="button" class="btn-primario">Desbloquear Cierre</button>
+      </div>
+
+      <div id="reporte-cierre" class="oculto">
+        <div id="resumen-metodos"></div>
+        <div class="acciones-cierre">
+          <button id="btn-descargar-pdf" type="button" class="btn-primario">Descargar Cierre (PDF)</button>
+          <button id="btn-nuevo-dia" type="button" class="btn-peligro">Iniciar Nuevo Día</button>
+        </div>
+      </div>
+
+      <button id="btn-cerrar-modal" type="button" class="btn-secundario">Cerrar</button>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

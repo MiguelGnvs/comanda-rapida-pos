@@ -1,0 +1,739 @@
+const MENU_INICIAL = [
+  { id: 1, nombre: "Perro caliente normal", precioUsd: 1.5 },
+  { id: 2, nombre: "Perro caliente con queso", precioUsd: 2.0 },
+  { id: 3, nombre: "Hamburguesa clásica", precioUsd: 6.0 },
+  { id: 4, nombre: "Hamburguesa especial", precioUsd: 7.0 },
+  { id: 5, nombre: "Nestea", precioUsd: 1.5 },
+  { id: 6, nombre: "Refresco 1 litro", precioUsd: 2.0 }
+];
+
+const METODOS_PAGO = [
+  "Punto de Venta",
+  "Pago Móvil",
+  "Efectivo en Bs.",
+  "Efectivo en Divisas",
+  "Cuentas por Cobrar"
+];
+
+const CLAVE_CIERRE = "1973";
+
+let estado = {
+  tasa: Number(localStorage.getItem("pos_tasa")) || 45.0,
+  carrito: [],
+  pagos: [],
+  ventas: JSON.parse(localStorage.getItem("pos_ventas")) || [],
+  correlativo: Number(localStorage.getItem("pos_correlativo")) || 1
+};
+
+const elProductos = document.getElementById("lista-productos");
+const elCarrito = document.getElementById("lista-carrito");
+const elListaPagos = document.getElementById("lista-pagos");
+const elTotalPagadoUsd = document.getElementById("total-pagado-usd");
+const elEstadoSaldo = document.getElementById("estado-saldo");
+const elTotalUsd = document.getElementById("total-usd");
+const elTotalBs = document.getElementById("total-bs");
+const elInputTasa = document.getElementById("input-tasa");
+const elEstadoConexion = document.getElementById("estado-conexion");
+const elNumComanda = document.getElementById("numero-comanda");
+const elComandaPreview = document.getElementById("vista-comanda");
+
+function formatoBs(montoUsd) {
+  return (montoUsd * estado.tasa).toLocaleString("es-VE", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+}
+
+function guardarEstado() {
+  localStorage.setItem("pos_tasa", String(estado.tasa));
+  localStorage.setItem("pos_ventas", JSON.stringify(estado.ventas));
+  localStorage.setItem("pos_correlativo", String(estado.correlativo));
+}
+
+async function obtenerTasaAutomatica() {
+  elEstadoConexion.textContent = "Consultando tasa...";
+  try {
+    const resp = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
+    if (!resp.ok) throw new Error("Respuesta no válida");
+    const data = await resp.json();
+    if (data && typeof data.promedio === "number" && data.promedio > 0) {
+      estado.tasa = Number(data.promedio.toFixed(2));
+      elInputTasa.value = estado.tasa;
+      elEstadoConexion.textContent = `Tasa BCV auto: Bs. ${estado.tasa.toFixed(2)}`;
+      guardarEstado();
+      sincronizarPagoUnicoSiAplica();
+      renderTodo();
+      return;
+    }
+    throw new Error("Formato de tasa inesperado");
+  } catch (err) {
+    elInputTasa.value = estado.tasa;
+    elEstadoConexion.textContent = `Sin red / Respaldo: Bs. ${estado.tasa.toFixed(2)}`;
+  }
+}
+
+function calcularTotales() {
+  const totalUsd = estado.carrito.reduce(
+    (acc, item) => acc + item.precioUsd * item.cantidad,
+    0
+  );
+  const totalBs = totalUsd * estado.tasa;
+  return { totalUsd, totalBs };
+}
+
+function asegurarPagoInicial() {
+  if (!Array.isArray(estado.pagos) || estado.pagos.length === 0) {
+    const { totalUsd } = calcularTotales();
+    estado.pagos = [{
+      id: Date.now(),
+      metodo: METODOS_PAGO[0],
+      moneda: "USD",
+      monto: Number(totalUsd.toFixed(2)),
+      editadoManual: false
+    }];
+  }
+}
+
+function pagoAUsd(pago) {
+  const monto = Number(pago.monto) || 0;
+  if (pago.moneda === "BS") {
+    return estado.tasa > 0 ? monto / estado.tasa : 0;
+  }
+  return monto;
+}
+
+function calcularBalancePagos() {
+  const { totalUsd, totalBs } = calcularTotales();
+  const pagadoUsd = estado.pagos.reduce((acc, p) => acc + pagoAUsd(p), 0);
+  const diferenciaUsd = totalUsd - pagadoUsd;
+  const tieneCuentaPorCobrar = estado.pagos.some((p) => p.metodo === "Cuentas por Cobrar");
+
+  return {
+    totalUsd,
+    totalBs,
+    pagadoUsd,
+    restanteUsd: Math.max(0, diferenciaUsd),
+    vueltoUsd: Math.max(0, -diferenciaUsd),
+    tieneCuentaPorCobrar
+  };
+}
+
+function sincronizarPagoUnicoSiAplica() {
+  asegurarPagoInicial();
+  const { totalUsd } = calcularTotales();
+  if (estado.pagos.length === 1 && !estado.pagos[0].editadoManual) {
+    estado.pagos[0].monto =
+      estado.pagos[0].moneda === "BS"
+        ? Number((totalUsd * estado.tasa).toFixed(2))
+        : Number(totalUsd.toFixed(2));
+  }
+}
+
+function renderMenu() {
+  elProductos.innerHTML = "";
+  MENU_INICIAL.forEach((prod) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "producto-card";
+    btn.innerHTML = `
+      <strong>${prod.nombre}</strong>
+      <span class="producto-precio-usd">$${prod.precioUsd.toFixed(2)}</span>
+      <span class="producto-precio-bs">Bs. ${formatoBs(prod.precioUsd)}</span>
+    `;
+    btn.addEventListener("click", () => agregarAlCarrito(prod));
+    elProductos.appendChild(btn);
+  });
+}
+
+function agregarAlCarrito(prod) {
+  const existente = estado.carrito.find((item) => item.id === prod.id);
+  if (existente) {
+    existente.cantidad += 1;
+  } else {
+    estado.carrito.push({ ...prod, cantidad: 1 });
+  }
+  sincronizarPagoUnicoSiAplica();
+  renderCarrito();
+  renderPagos();
+}
+
+function cambiarCantidad(id, delta) {
+  const idx = estado.carrito.findIndex((item) => item.id === id);
+  if (idx === -1) return;
+  estado.carrito[idx].cantidad += delta;
+  if (estado.carrito[idx].cantidad <= 0) {
+    estado.carrito.splice(idx, 1);
+  }
+  sincronizarPagoUnicoSiAplica();
+  renderCarrito();
+  renderPagos();
+}
+
+function renderCarrito() {
+  elCarrito.innerHTML = "";
+  if (estado.carrito.length === 0) {
+    elCarrito.innerHTML = "<li>Selecciona productos del menú...</li>";
+  } else {
+    estado.carrito.forEach((item) => {
+      const li = document.createElement("li");
+      li.className = "carrito-item";
+      li.innerHTML = `
+        <span>${item.cantidad}x ${item.nombre} ($${(item.precioUsd * item.cantidad).toFixed(2)})</span>
+        <div>
+          <button type="button" class="btn-secundario" onclick="cambiarCantidad(${item.id}, -1)">-</button>
+          <button type="button" class="btn-secundario" onclick="cambiarCantidad(${item.id}, 1)">+</button>
+        </div>
+      `;
+      elCarrito.appendChild(li);
+    });
+  }
+
+  const { totalUsd, totalBs } = calcularTotales();
+  elTotalUsd.textContent = `$${totalUsd.toFixed(2)}`;
+  elTotalBs.textContent = `Bs. ${totalBs.toLocaleString("es-VE", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  })}`;
+  elNumComanda.textContent = `#${estado.correlativo}`;
+}
+
+function renderPagos() {
+  asegurarPagoInicial();
+  elListaPagos.innerHTML = "";
+
+  estado.pagos.forEach((pago, idx) => {
+    const fila = document.createElement("div");
+    fila.className = "pago-fila";
+
+    const selectMetodo = document.createElement("select");
+    METODOS_PAGO.forEach((m) => {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      if (m === pago.metodo) opt.selected = true;
+      selectMetodo.appendChild(opt);
+    });
+    selectMetodo.addEventListener("change", (e) => {
+      pago.metodo = e.target.value;
+      actualizarResumenPagos();
+    });
+
+    const selectMoneda = document.createElement("select");
+    ["USD", "BS"].forEach((mon) => {
+      const opt = document.createElement("option");
+      opt.value = mon;
+      opt.textContent = mon === "USD" ? "$" : "Bs.";
+      if (mon === pago.moneda) opt.selected = true;
+      selectMoneda.appendChild(opt);
+    });
+    selectMoneda.addEventListener("change", (e) => {
+      const nuevaMoneda = e.target.value;
+      const montoActual = Number(pago.monto) || 0;
+      if (pago.moneda === "USD" && nuevaMoneda === "BS") {
+        pago.monto = Number((montoActual * estado.tasa).toFixed(2));
+      } else if (pago.moneda === "BS" && nuevaMoneda === "USD") {
+        pago.monto = estado.tasa > 0 ? Number((montoActual / estado.tasa).toFixed(2)) : 0;
+      }
+      pago.moneda = nuevaMoneda;
+      renderPagos();
+    });
+
+    const inputMonto = document.createElement("input");
+    inputMonto.type = "number";
+    inputMonto.inputMode = "decimal";
+    inputMonto.step = "0.01";
+    inputMonto.min = "0";
+    inputMonto.value = pago.monto;
+    inputMonto.placeholder = "Monto";
+    inputMonto.addEventListener("input", (e) => {
+      pago.monto = parseFloat(e.target.value) || 0;
+      pago.editadoManual = true;
+      actualizarResumenPagos();
+    });
+
+    const btnQuitar = document.createElement("button");
+    btnQuitar.type = "button";
+    btnQuitar.className = "btn-quitar-pago";
+    btnQuitar.textContent = "✕";
+    btnQuitar.title = "Quitar forma de pago";
+    btnQuitar.disabled = estado.pagos.length === 1;
+    btnQuitar.addEventListener("click", () => {
+      estado.pagos.splice(idx, 1);
+      sincronizarPagoUnicoSiAplica();
+      renderPagos();
+    });
+
+    fila.append(selectMetodo, selectMoneda, inputMonto, btnQuitar);
+    elListaPagos.appendChild(fila);
+  });
+
+  actualizarResumenPagos();
+}
+
+function actualizarResumenPagos() {
+  const { pagadoUsd, restanteUsd, vueltoUsd, totalUsd, tieneCuentaPorCobrar } = calcularBalancePagos();
+  elTotalPagadoUsd.textContent = `$${pagadoUsd.toFixed(2)}`;
+
+  elEstadoSaldo.className = "";
+  if (totalUsd === 0) {
+    elEstadoSaldo.textContent = "Resta: $0.00";
+  } else if (vueltoUsd > 0.01) {
+    elEstadoSaldo.className = "saldo-vuelto";
+    elEstadoSaldo.textContent = `Vuelto: $${vueltoUsd.toFixed(2)} (Bs. ${formatoBs(vueltoUsd)})`;
+  } else if (restanteUsd > 0.01) {
+    elEstadoSaldo.className = tieneCuentaPorCobrar ? "saldo-ok" : "saldo-falta";
+    elEstadoSaldo.textContent = tieneCuentaPorCobrar
+      ? `Por cobrar: $${restanteUsd.toFixed(2)}`
+      : `Falta: $${restanteUsd.toFixed(2)} (Bs. ${formatoBs(restanteUsd)})`;
+  } else {
+    elEstadoSaldo.className = "saldo-ok";
+    elEstadoSaldo.textContent = "Completo ✓";
+  }
+}
+
+document.getElementById("btn-agregar-pago").addEventListener("click", () => {
+  const { restanteUsd } = calcularBalancePagos();
+  estado.pagos.push({
+    id: Date.now() + Math.random(),
+    metodo: "Efectivo en Bs.",
+    moneda: "BS",
+    monto: Number((restanteUsd * estado.tasa).toFixed(2)),
+    editadoManual: true
+  });
+  renderPagos();
+});
+
+function registrarPedido() {
+  if (estado.carrito.length === 0) {
+    alert("Agrega al menos un producto al pedido.");
+    return;
+  }
+
+  const { totalUsd, totalBs, restanteUsd, vueltoUsd, tieneCuentaPorCobrar } = calcularBalancePagos();
+  const pagosValidos = estado.pagos
+    .map((p) => {
+      const usd = Number(pagoAUsd(p).toFixed(2));
+      const bs = Number((usd * estado.tasa).toFixed(2));
+      return { metodo: p.metodo, moneda: p.moneda, montoOriginal: Number(p.monto) || 0, usd, bs };
+    })
+    .filter((p) => p.usd > 0);
+
+  if (pagosValidos.length === 0) {
+    alert("Ingresa al menos un monto de pago.");
+    return;
+  }
+
+  if (restanteUsd > 0.02 && !tieneCuentaPorCobrar) {
+    alert(`Falta por cubrir $${restanteUsd.toFixed(2)}. Agrega otro pago o usa Cuentas por Cobrar.`);
+    return;
+  }
+
+  const cliente = document.getElementById("cliente-nombre").value.trim() || "Sin especificar";
+  const ahora = new Date();
+
+  const orden = {
+    numero: estado.correlativo,
+    hora: ahora.toLocaleTimeString("es-VE"),
+    cliente,
+    pagos: pagosValidos,
+    metodoPago: pagosValidos.map((p) => p.metodo).join(" + "),
+    vueltoUsd: Number(vueltoUsd.toFixed(2)),
+    tasa: estado.tasa,
+    totalUsd: Number(totalUsd.toFixed(2)),
+    totalBs: Number(totalBs.toFixed(2)),
+    items: estado.carrito.map((i) => ({ ...i }))
+  };
+
+  estado.ventas.push(orden);
+  estado.correlativo += 1;
+  estado.carrito = [];
+  estado.pagos = [];
+  document.getElementById("cliente-nombre").value = "";
+  guardarEstado();
+
+  const lineasPago = orden.pagos
+    .map((p) => `- ${p.metodo}: $${p.usd.toFixed(2)} (Bs. ${p.bs.toFixed(2)})`)
+    .join("\n");
+
+  elComandaPreview.textContent =
+`*** COMANDA #${orden.numero} ***
+Hora: ${orden.hora}
+Cliente/Nota: ${orden.cliente}
+-------------------------------
+${orden.items.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}
+-------------------------------
+Total: $${orden.totalUsd.toFixed(2)} | Bs. ${orden.totalBs.toFixed(2)}
+Pagos:
+${lineasPago}
+${orden.vueltoUsd > 0 ? `Vuelto: $${orden.vueltoUsd.toFixed(2)}\n` : ""}Tasa: ${orden.tasa.toFixed(2)}`;
+
+  renderTodo();
+}
+
+function renderTodo() {
+  renderMenu();
+  renderCarrito();
+  renderPagos();
+}
+
+elInputTasa.inputMode = "decimal";
+elInputTasa.value = estado.tasa;
+elInputTasa.addEventListener("change", () => {
+  const nuevaTasa = parseFloat(elInputTasa.value);
+  if (!isNaN(nuevaTasa) && nuevaTasa > 0) {
+    estado.tasa = nuevaTasa;
+    elEstadoConexion.textContent = `Tasa manual: Bs. ${estado.tasa.toFixed(2)}`;
+    guardarEstado();
+    sincronizarPagoUnicoSiAplica();
+    renderTodo();
+  }
+});
+document.getElementById("btn-actualizar-tasa").addEventListener("click", obtenerTasaAutomatica);
+
+document.getElementById("btn-limpiar-carrito").addEventListener("click", () => {
+  estado.carrito = [];
+  estado.pagos = [];
+  renderTodo();
+});
+document.getElementById("btn-registrar-pedido").addEventListener("click", registrarPedido);
+
+const modalCierre = document.getElementById("modal-cierre");
+const pasoPin = document.getElementById("paso-pin");
+const reporteCierre = document.getElementById("reporte-cierre");
+const resumenMetodos = document.getElementById("resumen-metodos");
+const inputPin = document.getElementById("input-pin");
+
+if (inputPin) {
+  inputPin.inputMode = "numeric";
+  inputPin.setAttribute("pattern", "[0-9]*");
+}
+
+document.getElementById("btn-abrir-cierre").addEventListener("click", () => {
+  inputPin.value = "";
+  pasoPin.classList.remove("oculto");
+  reporteCierre.classList.add("oculto");
+  modalCierre.classList.remove("oculto");
+});
+
+document.getElementById("btn-cerrar-modal").addEventListener("click", () => {
+  modalCierre.classList.add("oculto");
+});
+
+document.getElementById("btn-validar-pin").addEventListener("click", () => {
+  const pinIngresado = inputPin.value.trim();
+  if (pinIngresado !== CLAVE_CIERRE) {
+    alert("Clave incorrecta.");
+    return;
+  }
+  pasoPin.classList.add("oculto");
+  reporteCierre.classList.remove("oculto");
+  pintarResumenCierre();
+});
+
+function obtenerTotalesPorMetodo() {
+  const mapa = {};
+  METODOS_PAGO.forEach((m) => {
+    mapa[m] = { brutoUsd: 0, brutoBs: 0, vueltoUsd: 0, vueltoBs: 0, usd: 0, bs: 0, cantidad: 0 };
+  });
+
+  let totalVueltoUsd = 0;
+  let totalVueltoBs = 0;
+
+  estado.ventas.forEach((v) => {
+    const tasaOrden = Number(v.tasa) > 0 ? Number(v.tasa) : estado.tasa;
+    const vueltoOrdenUsd = Number(v.vueltoUsd) || 0;
+    totalVueltoUsd += vueltoOrdenUsd;
+    totalVueltoBs += vueltoOrdenUsd * tasaOrden;
+
+    const pagosOrden = Array.isArray(v.pagos) && v.pagos.length > 0
+      ? v.pagos
+      : [{
+          metodo: v.metodoPago || "Efectivo en Bs.",
+          usd: Number(v.totalUsd) || 0,
+          bs: Number(v.totalBs) || 0
+        }];
+
+    pagosOrden.forEach((p) => {
+      const metodo = p.metodo;
+      if (!mapa[metodo]) {
+        mapa[metodo] = { brutoUsd: 0, brutoBs: 0, vueltoUsd: 0, vueltoBs: 0, usd: 0, bs: 0, cantidad: 0 };
+      }
+      const usd = Number(p.usd) || 0;
+      const bs = Number(p.bs) || (usd * tasaOrden);
+      mapa[metodo].brutoUsd += usd;
+      mapa[metodo].brutoBs += bs;
+      mapa[metodo].cantidad += 1;
+    });
+
+    let vueltoPendienteUsd = vueltoOrdenUsd;
+    if (vueltoPendienteUsd > 0) {
+      const ordenPrioridadEfectivo = ["Efectivo en Bs.", "Efectivo en Divisas"];
+      for (const metodoEf of ordenPrioridadEfectivo) {
+        if (vueltoPendienteUsd <= 0) break;
+        const pagoEf = pagosOrden.find((p) => p.metodo === metodoEf && (Number(p.usd) || 0) > 0);
+        if (!pagoEf) continue;
+
+        const disponibleUsd = Number(pagoEf.usd) || 0;
+        const descuentoUsd = Math.min(disponibleUsd, vueltoPendienteUsd);
+
+        mapa[metodoEf].vueltoUsd += descuentoUsd;
+        mapa[metodoEf].vueltoBs += descuentoUsd * tasaOrden;
+        vueltoPendienteUsd -= descuentoUsd;
+      }
+    }
+  });
+
+  Object.keys(mapa).forEach((metodo) => {
+    const d = mapa[metodo];
+    d.usd = d.brutoUsd - d.vueltoUsd;
+    d.bs = d.brutoBs - d.vueltoBs;
+  });
+
+  return {
+    porMetodo: mapa,
+    totalVueltoUsd,
+    totalVueltoBs
+  };
+}
+
+function pintarResumenCierre() {
+  const { porMetodo, totalVueltoUsd, totalVueltoBs } = obtenerTotalesPorMetodo();
+  let html = "<ul>";
+  let granTotalNetoUsd = 0;
+  let granTotalNetoBs = 0;
+
+  METODOS_PAGO.forEach((metodo) => {
+    const d = porMetodo[metodo];
+    granTotalNetoUsd += d.usd;
+    granTotalNetoBs += d.bs;
+
+    const detalleVuelto = d.vueltoUsd > 0.005
+      ? ` <small>(Bruto: $${d.brutoUsd.toFixed(2)} - Vuelto: $${d.vueltoUsd.toFixed(2)})</small>`
+      : "";
+
+    html += `<li><strong>${metodo}</strong> (${d.cantidad} pag.): $${d.usd.toFixed(2)} — Bs. ${d.bs.toFixed(2)}${detalleVuelto}</li>`;
+  });
+
+  html += `</ul><hr>`;
+  html += `<p><strong>Vuelto total entregado:</strong> $${totalVueltoUsd.toFixed(2)} | Bs. ${totalVueltoBs.toFixed(2)}</p>`;
+  html += `<p><strong>TOTAL NETO EN CAJA:</strong> $${granTotalNetoUsd.toFixed(2)} | Bs. ${granTotalNetoBs.toFixed(2)}</p>`;
+  resumenMetodos.innerHTML = html;
+}
+
+function sinTildes(texto) {
+  return String(texto || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7E]/g, " ");
+}
+
+function escaparPdf(texto) {
+  return sinTildes(texto)
+    .replace(/\\/g, "\\\\")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)");
+}
+
+function generarPdfCierre() {
+  try {
+    const { porMetodo, totalVueltoUsd, totalVueltoBs } = obtenerTotalesPorMetodo();
+    const ahora = new Date();
+    const fecha = ahora.toISOString().slice(0, 10);
+    const hora = ahora.toLocaleTimeString("es-VE");
+
+    let totalVentasUsd = 0;
+    let totalVentasBs = 0;
+    let granTotalBrutoUsd = 0;
+    let granTotalNetoUsd = 0;
+    let granTotalNetoBs = 0;
+
+    estado.ventas.forEach((v) => {
+      totalVentasUsd += Number(v.totalUsd) || 0;
+      totalVentasBs += Number(v.totalBs) || 0;
+    });
+
+    const filas = METODOS_PAGO.map((metodo) => {
+      const d = porMetodo[metodo] || {
+        brutoUsd: 0,
+        vueltoUsd: 0,
+        usd: 0,
+        bs: 0,
+        cantidad: 0
+      };
+      granTotalBrutoUsd += d.brutoUsd;
+      granTotalNetoUsd += d.usd;
+      granTotalNetoBs += d.bs;
+      return {
+        metodo,
+        pagos: d.cantidad,
+        brutoUsd: d.brutoUsd,
+        vueltoUsd: d.vueltoUsd,
+        netoUsd: d.usd,
+        netoBs: d.bs
+      };
+    });
+
+    const textoAbs = (fuente, tam, r, g, b, x, y, txt) =>
+      `BT ${fuente} ${tam} Tf ${r} ${g} ${b} rg 1 0 0 1 ${x} ${y} Tm (${escaparPdf(txt)}) Tj ET`;
+
+    const ops = [];
+
+    ops.push("0.12 0.16 0.23 rg 0 712 612 80 re f");
+    ops.push(textoAbs("/F2", 18, 1, 1, 1, 40, 755, "CIERRE DE CAJA - COMANDA RAPIDA"));
+    ops.push(
+      textoAbs(
+        "/F1",
+        9.5,
+        0.85,
+        0.88,
+        0.92,
+        40,
+        734,
+        `Fecha: ${fecha}   Hora: ${hora}   Tasa: Bs. ${estado.tasa.toFixed(2)}   Comandas: ${estado.ventas.length}`
+      )
+    );
+
+    ops.push("0.95 0.98 0.96 rg 40 648 532 48 re f");
+    ops.push("0.09 0.64 0.29 RG 1 w 40 648 532 48 re S");
+    ops.push(textoAbs("/F2", 10.5, 0.08, 0.5, 0.24, 54, 676, "TOTAL DE VENTAS DEL DIA"));
+    ops.push(
+      textoAbs(
+        "/F2",
+        13.5,
+        0.07,
+        0.09,
+        0.15,
+        54,
+        656,
+        `USD $${totalVentasUsd.toFixed(2)}   |   Bs. ${totalVentasBs.toFixed(2)}`
+      )
+    );
+
+    const tableTop = 618;
+    const rowH = 32;
+    ops.push(`0.90 0.92 0.95 rg 40 ${tableTop - rowH} 532 ${rowH} re f`);
+    ops.push(`0.75 0.78 0.82 RG 0.8 w 40 ${tableTop - rowH} 532 ${rowH} re S`);
+
+    ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 48, tableTop - 20, "Metodo de Pago"));
+    ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 198, tableTop - 20, "Pagos"));
+    ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 252, tableTop - 20, "Bruto USD"));
+    ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 325, tableTop - 20, "Vuelto USD"));
+    ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 398, tableTop - 20, "Neto USD"));
+    ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 478, tableTop - 20, "Neto Bs."));
+
+    let y = tableTop - rowH * 2;
+    filas.forEach((f, idx) => {
+      if (idx % 2 === 1) {
+        ops.push(`0.98 0.98 0.99 rg 40 ${y} 532 ${rowH} re f`);
+      }
+      ops.push(`0.85 0.87 0.90 RG 0.6 w 40 ${y} 532 ${rowH} re S`);
+
+      ops.push(textoAbs("/F1", 9.5, 0.07, 0.09, 0.15, 48, y + 12, f.metodo));
+      ops.push(textoAbs("/F1", 9.5, 0.07, 0.09, 0.15, 212, y + 12, String(f.pagos)));
+      ops.push(textoAbs("/F1", 9.5, 0.07, 0.09, 0.15, 252, y + 12, `$${f.brutoUsd.toFixed(2)}`));
+      ops.push(
+        textoAbs(
+          "/F1",
+          9.5,
+          f.vueltoUsd > 0 ? 0.72 : 0.35,
+          f.vueltoUsd > 0 ? 0.11 : 0.38,
+          f.vueltoUsd > 0 ? 0.11 : 0.44,
+          325,
+          y + 12,
+          f.vueltoUsd > 0 ? `-$${f.vueltoUsd.toFixed(2)}` : "$0.00"
+        )
+      );
+      ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 398, y + 12, `$${f.netoUsd.toFixed(2)}`));
+      ops.push(textoAbs("/F2", 9.5, 0.07, 0.09, 0.15, 478, y + 12, `Bs. ${f.netoBs.toFixed(2)}`));
+      y -= rowH;
+    });
+
+    y -= 18;
+    ops.push(
+      textoAbs(
+        "/F1",
+        10,
+        0.22,
+        0.25,
+        0.31,
+        40,
+        y,
+        `Bruto acumulado: $${granTotalBrutoUsd.toFixed(2)}   |   Vuelto descontado: $${totalVueltoUsd.toFixed(2)} (Bs. ${totalVueltoBs.toFixed(2)})`
+      )
+    );
+
+    y -= 30;
+    ops.push(`0.15 0.39 0.92 rg 40 ${y - 8} 532 34 re f`);
+    ops.push(
+      textoAbs(
+        "/F2",
+        11.5,
+        1,
+        1,
+        1,
+        52,
+        y + 4,
+        `TOTAL NETO EN CAJA: $${granTotalNetoUsd.toFixed(2)}  |  Bs. ${granTotalNetoBs.toFixed(2)}`
+      )
+    );
+
+    const streamContent = ops.join("\n");
+
+    const objects = [
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >> endobj",
+      "4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+      "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >> endobj",
+      "6 0 obj << /Length " + streamContent.length + " >>\nstream\n" + streamContent + "\nendstream\nendobj"
+    ];
+
+    let pdf = "%PDF-1.4\n";
+    const offsets = [0];
+    objects.forEach((obj) => {
+      offsets.push(pdf.length);
+      pdf += obj + "\n";
+    });
+
+    const xrefPos = pdf.length;
+    pdf += "xref\n0 " + (objects.length + 1) + "\n";
+    pdf += "0000000000 65535 f \n";
+    for (let i = 1; i <= objects.length; i++) {
+      pdf += String(offsets[i]).padStart(10, "0") + " 00000 n \n";
+    }
+
+    pdf += "trailer << /Size " + (objects.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xrefPos + "\n%%EOF";
+
+    const blob = new Blob([pdf], { type: "application/pdf" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `cierre_caja_${fecha}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  } catch (err) {
+    alert("No se pudo generar el PDF: " + (err && err.message ? err.message : err));
+  }
+}
+
+document.getElementById("btn-descargar-pdf").addEventListener("click", generarPdfCierre);
+
+document.getElementById("btn-nuevo-dia").addEventListener("click", () => {
+  if (!confirm("¿Seguro que deseas borrar las ventas del día y empezar de cero?")) return;
+  estado.ventas = [];
+  estado.correlativo = 1;
+  guardarEstado();
+  pintarResumenCierre();
+  renderTodo();
+});
+
+renderTodo();
+obtenerTasaAutomatica();
+
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
