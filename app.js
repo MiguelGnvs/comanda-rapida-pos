@@ -16,6 +16,7 @@ const METODOS_PAGO = [
 ];
 
 const CLAVE_CIERRE = "1973";
+const ANCHO_TICKET = 32;
 
 let estado = {
   tasa: Number(localStorage.getItem("pos_tasa")) || 45.0,
@@ -24,6 +25,9 @@ let estado = {
   ventas: JSON.parse(localStorage.getItem("pos_ventas")) || [],
   correlativo: Number(localStorage.getItem("pos_correlativo")) || 1
 };
+
+let ultimaOrdenRegistrada = null;
+let imprimiendoBT = false;
 
 const elProductos = document.getElementById("lista-productos");
 const elCarrito = document.getElementById("lista-carrito");
@@ -36,6 +40,7 @@ const elInputTasa = document.getElementById("input-tasa");
 const elEstadoConexion = document.getElementById("estado-conexion");
 const elNumComanda = document.getElementById("numero-comanda");
 const elComandaPreview = document.getElementById("vista-comanda");
+const elBtnImprimirUltimo = document.getElementById("btn-imprimir-ultimo");
 
 function formatoBs(montoUsd) {
   return (montoUsd * estado.tasa).toLocaleString("es-VE", {
@@ -303,6 +308,25 @@ document.getElementById("btn-agregar-pago").addEventListener("click", () => {
   renderPagos();
 });
 
+function construirTextoComandaTablet(orden) {
+  const lineasPago = orden.pagos
+    .map((p) => `- ${p.metodo}: $${p.usd.toFixed(2)} (Bs. ${p.bs.toFixed(2)})`)
+    .join("\n");
+
+  return (
+`*** COMANDA #${orden.numero} ***
+Hora: ${orden.hora}
+Cliente/Nota: ${orden.cliente}
+-------------------------------
+${orden.items.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}
+-------------------------------
+Total: $${orden.totalUsd.toFixed(2)} | Bs. ${orden.totalBs.toFixed(2)}
+Pagos:
+${lineasPago}
+${orden.vueltoUsd > 0 ? `Vuelto: $${orden.vueltoUsd.toFixed(2)}\n` : ""}Tasa: ${orden.tasa.toFixed(2)}`
+  );
+}
+
 function registrarPedido() {
   if (estado.carrito.length === 0) {
     alert("Agrega al menos un producto al pedido.");
@@ -351,21 +375,9 @@ function registrarPedido() {
   document.getElementById("cliente-nombre").value = "";
   guardarEstado();
 
-  const lineasPago = orden.pagos
-    .map((p) => `- ${p.metodo}: $${p.usd.toFixed(2)} (Bs. ${p.bs.toFixed(2)})`)
-    .join("\n");
-
-  elComandaPreview.textContent =
-`*** COMANDA #${orden.numero} ***
-Hora: ${orden.hora}
-Cliente/Nota: ${orden.cliente}
--------------------------------
-${orden.items.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}
--------------------------------
-Total: $${orden.totalUsd.toFixed(2)} | Bs. ${orden.totalBs.toFixed(2)}
-Pagos:
-${lineasPago}
-${orden.vueltoUsd > 0 ? `Vuelto: $${orden.vueltoUsd.toFixed(2)}\n` : ""}Tasa: ${orden.tasa.toFixed(2)}`;
+  ultimaOrdenRegistrada = orden;
+  elBtnImprimirUltimo.disabled = false;
+  elComandaPreview.textContent = construirTextoComandaTablet(orden);
 
   renderTodo();
 }
@@ -397,6 +409,64 @@ document.getElementById("btn-limpiar-carrito").addEventListener("click", () => {
 });
 document.getElementById("btn-registrar-pedido").addEventListener("click", registrarPedido);
 
+// =========================================================
+// VENTANA / MODAL: PEDIDOS DEL DIA
+// =========================================================
+const modalPedidos = document.getElementById("modal-pedidos");
+const listaPedidosDia = document.getElementById("lista-pedidos-dia");
+
+function pintarPedidosDelDia() {
+  if (!Array.isArray(estado.ventas) || estado.ventas.length === 0) {
+    listaPedidosDia.innerHTML = "<p>No hay pedidos registrados hoy.</p>";
+    return;
+  }
+
+  listaPedidosDia.innerHTML = "";
+  estado.ventas.forEach((orden, idx) => {
+    const card = document.createElement("div");
+    card.className = "pedido-dia-card";
+
+    const itemsTexto = (orden.items || [])
+      .map((i) => `${i.cantidad}x ${i.nombre}`)
+      .join(", ");
+
+    const pagosTexto = (orden.pagos || [])
+      .map((p) => `${p.metodo}: $${Number(p.usd || 0).toFixed(2)}`)
+      .join(" | ");
+
+    card.innerHTML = `
+      <div class="pedido-dia-header">
+        <strong>#${orden.numero}</strong> — ${orden.hora || ""} — <span>${orden.cliente || "Sin especificar"}</span>
+      </div>
+      <div class="pedido-dia-items">${itemsTexto}</div>
+      <div class="pedido-dia-meta">
+        Total: <strong>$${Number(orden.totalUsd || 0).toFixed(2)}</strong> (Bs. ${Number(orden.totalBs || 0).toFixed(2)})
+        ${pagosTexto ? `<br><small>Pagos: ${pagosTexto}</small>` : ""}
+      </div>
+      <button type="button" class="btn-secundario btn-sm" data-idx="${idx}">Imprimir comanda</button>
+    `;
+
+    const btnReimprimir = card.querySelector("button");
+    btnReimprimir.addEventListener("click", () => {
+      printKitchenOrderBT(orden);
+    });
+
+    listaPedidosDia.appendChild(card);
+  });
+}
+
+document.getElementById("btn-abrir-pedidos").addEventListener("click", () => {
+  pintarPedidosDelDia();
+  modalPedidos.classList.remove("oculto");
+});
+
+document.getElementById("btn-cerrar-pedidos").addEventListener("click", () => {
+  modalPedidos.classList.add("oculto");
+});
+
+// =========================================================
+// MODAL: CIERRE DEL DIA
+// =========================================================
 const modalCierre = document.getElementById("modal-cierre");
 const pasoPin = document.getElementById("paso-pin");
 const reporteCierre = document.getElementById("reporte-cierre");
@@ -721,11 +791,16 @@ function generarPdfCierre() {
 document.getElementById("btn-descargar-pdf").addEventListener("click", generarPdfCierre);
 
 document.getElementById("btn-nuevo-dia").addEventListener("click", () => {
-  if (!confirm("¿Seguro que deseas borrar las ventas del día y empezar de cero?")) return;
+  if (!confirm("¿Seguro que deseas borrar todas las ventas del día y empezar de cero?")) return;
   estado.ventas = [];
   estado.correlativo = 1;
+  ultimaOrdenRegistrada = null;
+  elBtnImprimirUltimo.disabled = true;
+  elComandaPreview.textContent = "";
+  localStorage.removeItem("pos_ventas");
   guardarEstado();
   pintarResumenCierre();
+  pintarPedidosDelDia();
   renderTodo();
 });
 
@@ -747,11 +822,6 @@ const BT_PRINTER_STATE = {
   characteristic: null
 };
 
-function setBtStatus(text) {
-  const el = document.getElementById("btPrinterStatus");
-  if (el) el.textContent = `BT: ${text}`;
-}
-
 function encodeAsciiEscPos(str = "") {
   const clean = String(str)
     .normalize("NFD")
@@ -760,38 +830,75 @@ function encodeAsciiEscPos(str = "") {
   return new TextEncoder().encode(clean);
 }
 
-function buildKitchenEscPosBuffer(order = {}) {
+function envolverLineas(texto, ancho = ANCHO_TICKET) {
+  const palabras = String(texto || "").split(/\s+/).filter(Boolean);
+  if (palabras.length === 0) return [""];
+  const lineas = [];
+  let actual = "";
+  for (const palabra of palabras) {
+    if (palabra.length > ancho) {
+      if (actual) {
+        lineas.push(actual);
+        actual = "";
+      }
+      for (let i = 0; i < palabra.length; i += ancho) {
+        lineas.push(palabra.slice(i, i + ancho));
+      }
+      continue;
+    }
+    const candidata = actual ? `${actual} ${palabra}` : palabra;
+    if (candidata.length <= ancho) {
+      actual = candidata;
+    } else {
+      lineas.push(actual);
+      actual = palabra;
+    }
+  }
+  if (actual) lineas.push(actual);
+  return lineas;
+}
+
+function buildOrderEscPosBuffer(orden = {}) {
   const ESC = 0x1b;
   const chunks = [];
   const pushBytes = (...b) => chunks.push(new Uint8Array(b));
-  const pushText = (t) => chunks.push(encodeAsciiEscPos(t));
+  const pushLine = (t = "") => chunks.push(encodeAsciiEscPos(`${t}\n`));
+  const separador = "-".repeat(ANCHO_TICKET);
 
+  // Reset + margen izquierdo 0 + alineación izquierda estándar
   pushBytes(ESC, 0x40);
-  pushBytes(ESC, 0x61, 0x01);
-  pushBytes(ESC, 0x45, 0x01);
-  pushText("COMANDA RAPIDA\n");
-  pushBytes(ESC, 0x45, 0x00);
-  pushText("PRUEBA FRM-5809\n");
-  pushText("--------------------------------\n");
-
   pushBytes(ESC, 0x61, 0x00);
-  pushText(`Orden: #${order.number ?? "001"}\n`);
-  if (order.time) pushText(`Hora: ${order.time}\n`);
-  if (order.customer) pushText(`Nota: ${order.customer}\n`);
-  pushText("--------------------------------\n");
+  pushBytes(0x1d, 0x4c, 0x00, 0x00);
 
-  const items = Array.isArray(order.items) ? order.items : [];
+  pushBytes(ESC, 0x45, 0x01);
+  pushLine(`*** COMANDA #${orden.numero ?? ""} ***`);
+  pushBytes(ESC, 0x45, 0x00);
+
+  envolverLineas(`Hora: ${orden.hora || ""}`).forEach(pushLine);
+  envolverLineas(`Cliente/Nota: ${orden.cliente || "Sin especificar"}`).forEach(pushLine);
+  pushLine(separador);
+
+  const items = Array.isArray(orden.items) ? orden.items : [];
   for (const item of items) {
+    const qty = item.cantidad ?? item.qty ?? 1;
+    const nombre = item.nombre ?? item.name ?? "Producto";
+    const lineasItem = envolverLineas(`${qty}x ${nombre}`);
     pushBytes(ESC, 0x45, 0x01);
-    pushText(`${item.qty || 1}x ${item.name || "Producto"}\n`);
+    lineasItem.forEach(pushLine);
     pushBytes(ESC, 0x45, 0x00);
     if (item.notes) {
-      pushText(`   * ${item.notes}\n`);
+      envolverLineas(`  * ${item.notes}`).forEach(pushLine);
     }
   }
 
-  pushText("--------------------------------\n");
-  pushText("\n\n\n");
+  pushLine(separador);
+
+  const totalUsd = Number(orden.totalUsd || 0).toFixed(2);
+  const totalBs = Number(orden.totalBs || 0).toFixed(2);
+  envolverLineas(`Total: $${totalUsd} | Bs. ${totalBs}`).forEach(pushLine);
+  envolverLineas(`Tasa: ${Number(orden.tasa || estado.tasa).toFixed(2)}`).forEach(pushLine);
+
+  pushLine("\n\n\n");
 
   const totalLen = chunks.reduce((sum, c) => sum + c.length, 0);
   const buffer = new Uint8Array(totalLen);
@@ -803,15 +910,16 @@ function buildKitchenEscPosBuffer(order = {}) {
   return buffer;
 }
 
-async function sendEscPosInChunks(characteristic, data, chunkSize = 20) {
+async function sendEscPosInChunks(characteristic, data, chunkSize = 100) {
+  const canWriteNoResp = Boolean(characteristic.properties.writeWithoutResponse);
   for (let i = 0; i < data.length; i += chunkSize) {
     const slice = data.slice(i, i + chunkSize);
-    if (characteristic.properties.writeWithoutResponse) {
+    if (canWriteNoResp) {
       await characteristic.writeValueWithoutResponse(slice);
     } else {
       await characteristic.writeValue(slice);
     }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await new Promise((resolve) => setTimeout(resolve, 45));
   }
 }
 
@@ -825,7 +933,6 @@ async function connectAndFindWriteChar() {
     return BT_PRINTER_STATE.characteristic;
   }
 
-  setBtStatus("buscando...");
   const device = await navigator.bluetooth.requestDevice({
     acceptAllDevices: true,
     optionalServices: [
@@ -837,10 +944,8 @@ async function connectAndFindWriteChar() {
 
   device.addEventListener("gattserverdisconnected", () => {
     BT_PRINTER_STATE.characteristic = null;
-    setBtStatus("desconectada");
   });
 
-  setBtStatus("conectando...");
   const server = await device.gatt.connect();
   const services = await server.getPrimaryServices();
 
@@ -863,43 +968,35 @@ async function connectAndFindWriteChar() {
   BT_PRINTER_STATE.device = device;
   BT_PRINTER_STATE.server = server;
   BT_PRINTER_STATE.characteristic = writeChar;
-  setBtStatus(device.name || "conectada");
   return writeChar;
 }
 
-async function printKitchenOrderBT(order) {
+async function printKitchenOrderBT(orden) {
+  if (!orden) return;
   if (!navigator.bluetooth) {
     alert("Web Bluetooth no disponible en este navegador. Usa Chrome en Android.");
     return;
   }
+  if (imprimiendoBT) return;
 
+  imprimiendoBT = true;
   try {
     const ch = await connectAndFindWriteChar();
-    const payload = buildKitchenEscPosBuffer(order);
-    await sendEscPosInChunks(ch, payload, 20);
-    alert("Comanda enviada a la impresora.");
+    const payload = buildOrderEscPosBuffer(orden);
+    await sendEscPosInChunks(ch, payload, 100);
+    alert(`Comanda #${orden.numero} enviada a la impresora.`);
   } catch (err) {
-    setBtStatus("error");
     alert(`Error BT: ${err && err.message ? err.message : err}`);
+  } finally {
+    imprimiendoBT = false;
   }
 }
 
-(function initBtTestButton() {
-  const btn = document.getElementById("btnTestPrinter");
-  if (!btn) return;
-  btn.addEventListener("click", () => {
-    const sampleOrder = {
-      number: String(estado.correlativo).padStart(3, "0"),
-      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      customer: "Prueba de despacho",
-      items: [
-        { qty: 2, name: "Perro caliente normal", notes: "Sin cebolla" },
-        { qty: 1, name: "Hamburguesa clásica", notes: "" }
-      ]
-    };
-    printKitchenOrderBT(sampleOrder);
-  });
-})();
+elBtnImprimirUltimo.addEventListener("click", () => {
+  if (ultimaOrdenRegistrada) {
+    printKitchenOrderBT(ultimaOrdenRegistrada);
+  }
+});
 // =========================================================
 // FIN MODULO IMPRESORA TERMICA BT (FRM-5809 / 58mm BLE)
 // =========================================================

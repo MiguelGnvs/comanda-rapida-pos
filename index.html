@@ -17,8 +17,7 @@
       <label for="input-tasa">Tasa (Bs/$):</label>
       <input type="number" id="input-tasa" inputmode="decimal" step="0.01" min="0.01" />
       <button id="btn-actualizar-tasa" type="button">Auto Tasa</button>
-      <button id="btnTestPrinter" type="button" class="btn-secundario">Probar Impresora BT</button>
-      <span id="btPrinterStatus" class="badge">BT: desconectada</span>
+      <button id="btn-abrir-pedidos" type="button" class="btn-secundario">Pedidos del Día</button>
       <button id="btn-abrir-cierre" type="button" class="btn-oscuro">Cierre del Día</button>
     </div>
   </header>
@@ -58,12 +57,21 @@
 
       <div class="acciones-orden">
         <button id="btn-limpiar-carrito" type="button" class="btn-secundario">Limpiar</button>
-        <button id="btn-registrar-pedido" type="button" class="btn-primario">Registrar / Imprimir</button>
+        <button id="btn-registrar-pedido" type="button" class="btn-primario">Registrar</button>
+        <button id="btn-imprimir-ultimo" type="button" class="btn-secundario" disabled>Imprimir</button>
       </div>
 
       <div id="vista-comanda" class="comanda-preview"></div>
     </aside>
   </main>
+
+  <div id="modal-pedidos" class="modal oculto">
+    <div class="modal-contenido">
+      <h2>Pedidos del Día</h2>
+      <div id="lista-pedidos-dia" class="pedidos-dia-lista"></div>
+      <button id="btn-cerrar-pedidos" type="button" class="btn-secundario">Cerrar</button>
+    </div>
+  </div>
 
   <div id="modal-cierre" class="modal oculto">
     <div class="modal-contenido">

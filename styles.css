@@ -240,10 +240,11 @@ button:disabled {
   justify-content: center;
   align-items: center;
   padding: 16px;
+  z-index: 1000;
 }
 
 .oculto {
-  display: none;
+  display: none !important;
 }
 
 .modal-contenido {
@@ -255,6 +256,39 @@ button:disabled {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* Ventana de Pedidos del Día */
+.pedidos-dia-lista {
+  max-height: 60vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pedido-dia-card {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pedido-dia-header {
+  font-size: 0.95rem;
+}
+
+.pedido-dia-items {
+  font-size: 0.9rem;
+  color: #111827;
+}
+
+.pedido-dia-meta {
+  font-size: 0.85rem;
+  color: #4b5563;
 }
 
 .acciones-cierre {
