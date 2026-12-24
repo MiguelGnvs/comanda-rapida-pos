@@ -12,6 +12,29 @@ const MENU_INICIAL = [
   { id: 11, nombre: "Refresco 1 litro", precioUsd: 2.0 }
 ];
 
+const OPCIONES_VARIANTE = {
+  hamburguesa: ["Carne", "Pollo"],
+  maxiburger: ["Mixta", "Doble carne", "Doble pollo"],
+  perro_jumbo_esp: ["Polaca", "Alemana", "Chorifrito", "Picante", "Frankfurt"]
+};
+
+function obtenerTipoVarianteProducto(id) {
+  if (id === 7 || id === 8) return "hamburguesa";
+  if (id === 9) return "maxiburger";
+  if (id === 5 || id === 6) return "perro_jumbo_esp";
+  return null;
+}
+
+function obtenerOpcionesVariante(id) {
+  const tipo = obtenerTipoVarianteProducto(id);
+  return tipo ? OPCIONES_VARIANTE[tipo] : [];
+}
+
+function variantePorDefecto(id) {
+  const opts = obtenerOpcionesVariante(id);
+  return opts.length > 0 ? opts[0] : "";
+}
+
 const METODOS_PAGO = [
   "Punto de Venta",
   "Pago Móvil",
@@ -26,7 +49,8 @@ const ANCHO_TICKET = 32;
 let estado = {
   tasa: Number(localStorage.getItem("pos_tasa")) || 45.0,
   carrito: [],
-  servicioDefault: "aqui", // "aqui" | "llevar" | "mixto"
+  servicioModo: "aqui", // "aqui" | "llevar" | "mixto"
+  alternadorMixto: "aqui",
   pagos: [],
   ventas: JSON.parse(localStorage.getItem("pos_ventas")) || [],
   correlativo: Number(localStorage.getItem("pos_correlativo")) || 1
@@ -57,29 +81,69 @@ function etiquetaServicio(tipo) {
 }
 
 function resolverTipoServicioItems(items = []) {
-  if (!Array.isArray(items) || items.length === 0) return estado.servicioDefault || "aqui";
+  if (!Array.isArray(items) || items.length === 0) return estado.servicioModo || "aqui";
   const tipos = new Set(items.map((i) => (i.servicio === "llevar" ? "llevar" : "aqui")));
   if (tipos.size > 1) return "mixto";
   return tipos.has("llevar") ? "llevar" : "aqui";
 }
 
 function actualizarBotonesServicio() {
-  const tipoActual =
-    estado.carrito.length > 0 ? resolverTipoServicioItems(estado.carrito) : estado.servicioDefault;
+  const activo = estado.servicioModo || "aqui";
   document.querySelectorAll(".btn-servicio").forEach((btn) => {
-    btn.classList.toggle("activo", btn.dataset.servicio === tipoActual);
+    btn.classList.toggle("activo", btn.dataset.servicio === activo);
   });
 }
 
-function aplicarServicioATodoElCarrito(nuevoTipo) {
-  estado.servicioDefault = nuevoTipo;
-  if (nuevoTipo === "aqui" || nuevoTipo === "llevar") {
+function aplicarModoServicio(nuevoModo) {
+  estado.servicioModo = nuevoModo;
+
+  if (nuevoModo === "aqui" || nuevoModo === "llevar") {
     estado.carrito.forEach((item) => {
-      item.servicio = nuevoTipo;
+      item.servicio = nuevoModo;
     });
+    estado.alternadorMixto = nuevoModo;
+  } else if (nuevoModo === "mixto") {
+    // Reparte en unidades si el carrito ya tiene productos para que Mixto sea visible de inmediato
+    const expandido = [];
+    estado.carrito.forEach((item) => {
+      const cant = Math.max(1, Number(item.cantidad) || 1);
+      for (let k = 0; k < cant; k++) {
+        expandido.push({
+          ...item,
+          cantidad: 1,
+          servicio: item.servicio || "aqui"
+        });
+      }
+    });
+    if (expandido.length >= 2) {
+      const todosIguales = expandido.every((x) => x.servicio === expandido[0].servicio);
+      if (todosIguales) {
+        for (let k = 1; k < expandido.length; k += 2) {
+          expandido[k].servicio = "llevar";
+        }
+      }
+    }
+    estado.carrito = consolidarCarrito(expandido);
+    estado.alternadorMixto = "aqui";
   }
+
   actualizarBotonesServicio();
   renderCarrito();
+}
+
+function consolidarCarrito(lista) {
+  const mapa = new Map();
+  lista.forEach((it) => {
+    const srv = it.servicio === "llevar" ? "llevar" : "aqui";
+    const varnt = it.variante || "";
+    const key = `${it.id}|${srv}|${varnt}`;
+    if (mapa.has(key)) {
+      mapa.get(key).cantidad += Number(it.cantidad) || 1;
+    } else {
+      mapa.set(key, { ...it, cantidad: Number(it.cantidad) || 1, servicio: srv, variante: varnt });
+    }
+  });
+  return Array.from(mapa.values());
 }
 
 function formatoBs(montoUsd) {
@@ -180,8 +244,10 @@ function renderMenu() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "producto-card";
+    const opts = obtenerOpcionesVariante(prod.id);
     btn.innerHTML = `
       <strong>${prod.nombre}</strong>
+      ${opts.length > 0 ? `<small class="producto-hint">Elegir: ${opts.join(" / ")}</small>` : ""}
       <span class="producto-precio-usd">$${prod.precioUsd.toFixed(2)}</span>
       <span class="producto-precio-bs">Bs. ${formatoBs(prod.precioUsd)}</span>
     `;
@@ -190,16 +256,34 @@ function renderMenu() {
   });
 }
 
-function agregarAlCarrito(prod) {
-  const servicioItem = estado.servicioDefault === "llevar" ? "llevar" : "aqui";
-  const existente = estado.carrito.find(
-    (item) => item.id === prod.id && (item.servicio || "aqui") === servicioItem
-  );
-  if (existente) {
-    existente.cantidad += 1;
-  } else {
-    estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem });
+function siguienteServicioParaNuevoItem() {
+  if (estado.servicioModo === "llevar") return "llevar";
+  if (estado.servicioModo === "mixto") {
+    const elegido = estado.alternadorMixto;
+    estado.alternadorMixto = elegido === "aqui" ? "llevar" : "aqui";
+    return elegido;
   }
+  return "aqui";
+}
+
+function agregarAlCarrito(prod) {
+  const servicioItem = siguienteServicioParaNuevoItem();
+  const variante = variantePorDefecto(prod.id);
+
+  // Si tiene variante, se agrega como unidad separada para especificar cada una fácilmente
+  if (variante) {
+    estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante });
+  } else {
+    const existente = estado.carrito.find(
+      (item) => item.id === prod.id && (item.servicio || "aqui") === servicioItem && !item.variante
+    );
+    if (existente) {
+      existente.cantidad += 1;
+    } else {
+      estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante: "" });
+    }
+  }
+
   sincronizarPagoUnicoSiAplica();
   actualizarBotonesServicio();
   renderCarrito();
@@ -223,9 +307,15 @@ function alternarServicioItem(idx) {
   const item = estado.carrito[idx];
   if (!item) return;
   item.servicio = item.servicio === "llevar" ? "aqui" : "llevar";
-  estado.servicioDefault = resolverTipoServicioItems(estado.carrito);
+  estado.servicioModo = resolverTipoServicioItems(estado.carrito);
   actualizarBotonesServicio();
   renderCarrito();
+}
+
+function cambiarVarianteItem(idx, nuevaVariante) {
+  const item = estado.carrito[idx];
+  if (!item) return;
+  item.variante = nuevaVariante;
 }
 
 function renderCarrito() {
@@ -235,14 +325,27 @@ function renderCarrito() {
   } else {
     estado.carrito.forEach((item, idx) => {
       const srv = item.servicio === "llevar" ? "llevar" : "aqui";
+      const opts = obtenerOpcionesVariante(item.id);
       const li = document.createElement("li");
       li.className = "carrito-item";
+
+      let selectHtml = "";
+      if (opts.length > 0) {
+        const opcionesHtml = opts
+          .map((o) => `<option value="${o}" ${item.variante === o ? "selected" : ""}>${o}</option>`)
+          .join("");
+        selectHtml = `<select class="select-variante" onchange="cambiarVarianteItem(${idx}, this.value)">${opcionesHtml}</select>`;
+      }
+
       li.innerHTML = `
         <div class="carrito-item-info">
           <span>${item.cantidad}x ${item.nombre} ($${(item.precioUsd * item.cantidad).toFixed(2)})</span>
-          <button type="button" class="chip-servicio ${srv}" onclick="alternarServicioItem(${idx})">
-            ${srv === "llevar" ? "Para llevar" : "Comer aquí"}
-          </button>
+          <div class="carrito-item-tags">
+            <button type="button" class="chip-servicio ${srv}" onclick="alternarServicioItem(${idx})">
+              ${srv === "llevar" ? "Para llevar" : "Comer aquí"}
+            </button>
+            ${selectHtml}
+          </div>
         </div>
         <div>
           <button type="button" class="btn-secundario" onclick="cambiarCantidad(${idx}, -1)">-</button>
@@ -369,6 +472,11 @@ document.getElementById("btn-agregar-pago").addEventListener("click", () => {
   renderPagos();
 });
 
+function formatoItemLinea(item) {
+  const varTxt = item.variante ? ` (${item.variante})` : "";
+  return `${item.cantidad}x ${item.nombre}${varTxt}`;
+}
+
 function construirTextoComandaTablet(orden) {
   const tipo = orden.tipoServicio || resolverTipoServicioItems(orden.items);
   const lineasPago = (orden.pagos || [])
@@ -381,14 +489,14 @@ function construirTextoComandaTablet(orden) {
   let bloqueItems = "";
   if (tipo === "mixto") {
     if (itemsAqui.length > 0) {
-      bloqueItems += `[COMER AQUI]\n${itemsAqui.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}\n`;
+      bloqueItems += `[COMER AQUI]\n${itemsAqui.map(formatoItemLinea).join("\n")}\n`;
     }
     if (itemsLlevar.length > 0) {
-      bloqueItems += `[PARA LLEVAR]\n${itemsLlevar.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}\n`;
+      bloqueItems += `[PARA LLEVAR]\n${itemsLlevar.map(formatoItemLinea).join("\n")}\n`;
     }
     bloqueItems = bloqueItems.trimEnd();
   } else {
-    bloqueItems = (orden.items || []).map((i) => `${i.cantidad}x ${i.nombre}`).join("\n");
+    bloqueItems = (orden.items || []).map(formatoItemLinea).join("\n");
   }
 
   return (
@@ -433,7 +541,11 @@ function registrarPedido() {
 
   const cliente = document.getElementById("cliente-nombre").value.trim() || "Sin especificar";
   const ahora = new Date();
-  const itemsClonados = estado.carrito.map((i) => ({ ...i, servicio: i.servicio || "aqui" }));
+  const itemsClonados = estado.carrito.map((i) => ({
+    ...i,
+    servicio: i.servicio || "aqui",
+    variante: i.variante || variantePorDefecto(i.id)
+  }));
 
   const orden = {
     numero: estado.correlativo,
@@ -452,6 +564,8 @@ function registrarPedido() {
   estado.ventas.push(orden);
   estado.correlativo += 1;
   estado.carrito = [];
+  estado.servicioModo = "aqui";
+  estado.alternadorMixto = "aqui";
   estado.pagos = [];
   document.getElementById("cliente-nombre").value = "";
   guardarEstado();
@@ -470,7 +584,7 @@ function renderTodo() {
 }
 
 document.querySelectorAll(".btn-servicio").forEach((btn) => {
-  btn.addEventListener("click", () => aplicarServicioATodoElCarrito(btn.dataset.servicio));
+  btn.addEventListener("click", () => aplicarModoServicio(btn.dataset.servicio));
 });
 
 elInputTasa.inputMode = "decimal";
@@ -489,6 +603,8 @@ document.getElementById("btn-actualizar-tasa").addEventListener("click", obtener
 
 document.getElementById("btn-limpiar-carrito").addEventListener("click", () => {
   estado.carrito = [];
+  estado.servicioModo = "aqui";
+  estado.alternadorMixto = "aqui";
   estado.pagos = [];
   renderTodo();
 });
@@ -523,7 +639,11 @@ function abrirEditorPedido(idx) {
   indiceEditando = idx;
   borradorEdicion = {
     cliente: orden.cliente || "Sin especificar",
-    items: (orden.items || []).map((i) => ({ ...i, servicio: i.servicio || "aqui" }))
+    items: (orden.items || []).map((i) => ({
+      ...i,
+      servicio: i.servicio || "aqui",
+      variante: i.variante || variantePorDefecto(i.id)
+    }))
   };
 
   editarTituloNumero.textContent = `#${orden.numero}`;
@@ -542,11 +662,22 @@ function renderEditorItems() {
   } else {
     borradorEdicion.items.forEach((item, i) => {
       const srv = item.servicio === "llevar" ? "llevar" : "aqui";
+      const opts = obtenerOpcionesVariante(item.id);
       const fila = document.createElement("div");
       fila.className = "editar-item-fila";
+
+      let selectHtml = "";
+      if (opts.length > 0) {
+        const opcionesHtml = opts
+          .map((o) => `<option value="${o}" ${item.variante === o ? "selected" : ""}>${o}</option>`)
+          .join("");
+        selectHtml = `<select class="select-variante" data-act="var" data-i="${i}">${opcionesHtml}</select>`;
+      }
+
       fila.innerHTML = `
-        <div>
+        <div class="carrito-item-info">
           <strong>${item.nombre}</strong> <small>($${Number(item.precioUsd || 0).toFixed(2)})</small>
+          ${selectHtml}
         </div>
         <div class="editar-item-controles">
           <button type="button" class="chip-servicio ${srv}" data-act="srv" data-i="${i}">
@@ -575,6 +706,15 @@ function renderEditorItems() {
           if (it.cantidad <= 0) borradorEdicion.items.splice(i, 1);
         }
         renderEditorItems();
+      });
+    });
+
+    editarListaItems.querySelectorAll("select[data-act='var']").forEach((sel) => {
+      const i = Number(sel.dataset.i);
+      sel.addEventListener("change", (e) => {
+        if (borradorEdicion.items[i]) {
+          borradorEdicion.items[i].variante = e.target.value;
+        }
       });
     });
   }
@@ -607,13 +747,19 @@ document.getElementById("btn-editar-agregar-item").addEventListener("click", () 
   const prod = MENU_INICIAL.find((p) => p.id === idProd);
   if (!prod) return;
   const srvDef = resolverTipoServicioItems(borradorEdicion.items) === "llevar" ? "llevar" : "aqui";
-  const existente = borradorEdicion.items.find(
-    (it) => it.id === prod.id && (it.servicio || "aqui") === srvDef
-  );
-  if (existente) {
-    existente.cantidad += 1;
+  const variante = variantePorDefecto(prod.id);
+
+  if (variante) {
+    borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante });
   } else {
-    borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef });
+    const existente = borradorEdicion.items.find(
+      (it) => it.id === prod.id && (it.servicio || "aqui") === srvDef && !it.variante
+    );
+    if (existente) {
+      existente.cantidad += 1;
+    } else {
+      borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante: "" });
+    }
   }
   renderEditorItems();
 });
@@ -671,7 +817,7 @@ function pintarPedidosDelDia() {
 
     const tipoSrv = orden.tipoServicio || resolverTipoServicioItems(orden.items);
     const itemsTexto = (orden.items || [])
-      .map((i) => `${i.cantidad}x ${i.nombre} [${i.servicio === "llevar" ? "Llevar" : "Aquí"}]`)
+      .map((i) => `${formatoItemLinea(i)} [${i.servicio === "llevar" ? "Llevar" : "Aquí"}]`)
       .join(", ");
 
     const pagosTexto = (orden.pagos || [])
@@ -1173,6 +1319,11 @@ function buildOrderEscPosPackets(orden = {}) {
       envolverLineas(`${qty}x ${nombre}`, 16).forEach((l) =>
         pushLinePacket(l, { bold: true, doubleSize: true })
       );
+      if (item.variante) {
+        envolverLineas(`TIPO: ${item.variante}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+          pushLinePacket(l, { bold: true })
+        );
+      }
       if (item.notes) {
         envolverLineas(`NOTA: ${item.notes}`, ANCHO_TICKET_SEGURO).forEach((l) =>
           pushLinePacket(l, { bold: false })
