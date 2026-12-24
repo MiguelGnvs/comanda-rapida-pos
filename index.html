@@ -37,6 +37,15 @@
       </div>
 
       <div class="campo">
+        <label>Servicio del pedido</label>
+        <div class="servicio-selector">
+          <button type="button" id="btn-servicio-aqui" class="btn-servicio activo" data-servicio="aqui">Comer aquí</button>
+          <button type="button" id="btn-servicio-llevar" class="btn-servicio" data-servicio="llevar">Para llevar</button>
+          <button type="button" id="btn-servicio-mixto" class="btn-servicio" data-servicio="mixto">Mixto</button>
+        </div>
+      </div>
+
+      <div class="campo">
         <div class="pagos-header">
           <label>Formas de Pago</label>
           <button id="btn-agregar-pago" type="button" class="btn-secundario btn-sm">+ Agregar pago</button>
@@ -70,6 +79,34 @@
       <h2>Pedidos del Día</h2>
       <div id="lista-pedidos-dia" class="pedidos-dia-lista"></div>
       <button id="btn-cerrar-pedidos" type="button" class="btn-secundario">Cerrar</button>
+    </div>
+  </div>
+
+  <div id="modal-editar-pedido" class="modal oculto">
+    <div class="modal-contenido">
+      <h2>Editar Comanda <span id="editar-titulo-numero"></span></h2>
+
+      <div class="campo">
+        <label for="editar-cliente">Cliente / Nota</label>
+        <input type="text" id="editar-cliente" />
+      </div>
+
+      <div class="campo">
+        <label for="editar-agregar-producto">Añadir producto</label>
+        <div class="editar-agregar-fila">
+          <select id="editar-agregar-producto"></select>
+          <button type="button" id="btn-editar-agregar-item" class="btn-secundario btn-sm">+ Añadir</button>
+        </div>
+      </div>
+
+      <div id="editar-lista-items" class="editar-items-lista"></div>
+
+      <div id="editar-resumen" class="editar-resumen"></div>
+
+      <div class="acciones-cierre">
+        <button type="button" id="btn-guardar-edicion" class="btn-primario">Guardar cambios</button>
+        <button type="button" id="btn-cancelar-edicion" class="btn-secundario">Cancelar</button>
+      </div>
     </div>
   </div>
 

@@ -26,6 +26,7 @@ const ANCHO_TICKET = 32;
 let estado = {
   tasa: Number(localStorage.getItem("pos_tasa")) || 45.0,
   carrito: [],
+  servicioDefault: "aqui", // "aqui" | "llevar" | "mixto"
   pagos: [],
   ventas: JSON.parse(localStorage.getItem("pos_ventas")) || [],
   correlativo: Number(localStorage.getItem("pos_correlativo")) || 1
@@ -33,6 +34,8 @@ let estado = {
 
 let ultimaOrdenRegistrada = null;
 let imprimiendoBT = false;
+let indiceEditando = null;
+let borradorEdicion = null;
 
 const elProductos = document.getElementById("lista-productos");
 const elCarrito = document.getElementById("lista-carrito");
@@ -46,6 +49,38 @@ const elEstadoConexion = document.getElementById("estado-conexion");
 const elNumComanda = document.getElementById("numero-comanda");
 const elComandaPreview = document.getElementById("vista-comanda");
 const elBtnImprimirUltimo = document.getElementById("btn-imprimir-ultimo");
+
+function etiquetaServicio(tipo) {
+  if (tipo === "llevar") return "PARA LLEVAR";
+  if (tipo === "mixto") return "MIXTO";
+  return "COMER AQUI";
+}
+
+function resolverTipoServicioItems(items = []) {
+  if (!Array.isArray(items) || items.length === 0) return estado.servicioDefault || "aqui";
+  const tipos = new Set(items.map((i) => (i.servicio === "llevar" ? "llevar" : "aqui")));
+  if (tipos.size > 1) return "mixto";
+  return tipos.has("llevar") ? "llevar" : "aqui";
+}
+
+function actualizarBotonesServicio() {
+  const tipoActual =
+    estado.carrito.length > 0 ? resolverTipoServicioItems(estado.carrito) : estado.servicioDefault;
+  document.querySelectorAll(".btn-servicio").forEach((btn) => {
+    btn.classList.toggle("activo", btn.dataset.servicio === tipoActual);
+  });
+}
+
+function aplicarServicioATodoElCarrito(nuevoTipo) {
+  estado.servicioDefault = nuevoTipo;
+  if (nuevoTipo === "aqui" || nuevoTipo === "llevar") {
+    estado.carrito.forEach((item) => {
+      item.servicio = nuevoTipo;
+    });
+  }
+  actualizarBotonesServicio();
+  renderCarrito();
+}
 
 function formatoBs(montoUsd) {
   return (montoUsd * estado.tasa).toLocaleString("es-VE", {
@@ -156,27 +191,41 @@ function renderMenu() {
 }
 
 function agregarAlCarrito(prod) {
-  const existente = estado.carrito.find((item) => item.id === prod.id);
+  const servicioItem = estado.servicioDefault === "llevar" ? "llevar" : "aqui";
+  const existente = estado.carrito.find(
+    (item) => item.id === prod.id && (item.servicio || "aqui") === servicioItem
+  );
   if (existente) {
     existente.cantidad += 1;
   } else {
-    estado.carrito.push({ ...prod, cantidad: 1 });
+    estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem });
   }
   sincronizarPagoUnicoSiAplica();
+  actualizarBotonesServicio();
   renderCarrito();
   renderPagos();
 }
 
-function cambiarCantidad(id, delta) {
-  const idx = estado.carrito.findIndex((item) => item.id === id);
-  if (idx === -1) return;
-  estado.carrito[idx].cantidad += delta;
-  if (estado.carrito[idx].cantidad <= 0) {
+function cambiarCantidad(idx, delta) {
+  const item = estado.carrito[idx];
+  if (!item) return;
+  item.cantidad += delta;
+  if (item.cantidad <= 0) {
     estado.carrito.splice(idx, 1);
   }
   sincronizarPagoUnicoSiAplica();
+  actualizarBotonesServicio();
   renderCarrito();
   renderPagos();
+}
+
+function alternarServicioItem(idx) {
+  const item = estado.carrito[idx];
+  if (!item) return;
+  item.servicio = item.servicio === "llevar" ? "aqui" : "llevar";
+  estado.servicioDefault = resolverTipoServicioItems(estado.carrito);
+  actualizarBotonesServicio();
+  renderCarrito();
 }
 
 function renderCarrito() {
@@ -184,14 +233,20 @@ function renderCarrito() {
   if (estado.carrito.length === 0) {
     elCarrito.innerHTML = "<li>Selecciona productos del menú...</li>";
   } else {
-    estado.carrito.forEach((item) => {
+    estado.carrito.forEach((item, idx) => {
+      const srv = item.servicio === "llevar" ? "llevar" : "aqui";
       const li = document.createElement("li");
       li.className = "carrito-item";
       li.innerHTML = `
-        <span>${item.cantidad}x ${item.nombre} ($${(item.precioUsd * item.cantidad).toFixed(2)})</span>
+        <div class="carrito-item-info">
+          <span>${item.cantidad}x ${item.nombre} ($${(item.precioUsd * item.cantidad).toFixed(2)})</span>
+          <button type="button" class="chip-servicio ${srv}" onclick="alternarServicioItem(${idx})">
+            ${srv === "llevar" ? "Para llevar" : "Comer aquí"}
+          </button>
+        </div>
         <div>
-          <button type="button" class="btn-secundario" onclick="cambiarCantidad(${item.id}, -1)">-</button>
-          <button type="button" class="btn-secundario" onclick="cambiarCantidad(${item.id}, 1)">+</button>
+          <button type="button" class="btn-secundario" onclick="cambiarCantidad(${idx}, -1)">-</button>
+          <button type="button" class="btn-secundario" onclick="cambiarCantidad(${idx}, 1)">+</button>
         </div>
       `;
       elCarrito.appendChild(li);
@@ -205,6 +260,7 @@ function renderCarrito() {
     maximumFractionDigits: 2
   })}`;
   elNumComanda.textContent = `#${estado.correlativo}`;
+  actualizarBotonesServicio();
 }
 
 function renderPagos() {
@@ -314,21 +370,39 @@ document.getElementById("btn-agregar-pago").addEventListener("click", () => {
 });
 
 function construirTextoComandaTablet(orden) {
-  const lineasPago = orden.pagos
-    .map((p) => `- ${p.metodo}: $${p.usd.toFixed(2)} (Bs. ${p.bs.toFixed(2)})`)
+  const tipo = orden.tipoServicio || resolverTipoServicioItems(orden.items);
+  const lineasPago = (orden.pagos || [])
+    .map((p) => `- ${p.metodo}: $${Number(p.usd || 0).toFixed(2)} (Bs. ${Number(p.bs || 0).toFixed(2)})`)
     .join("\n");
+
+  const itemsAqui = (orden.items || []).filter((i) => (i.servicio || "aqui") === "aqui");
+  const itemsLlevar = (orden.items || []).filter((i) => i.servicio === "llevar");
+
+  let bloqueItems = "";
+  if (tipo === "mixto") {
+    if (itemsAqui.length > 0) {
+      bloqueItems += `[COMER AQUI]\n${itemsAqui.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}\n`;
+    }
+    if (itemsLlevar.length > 0) {
+      bloqueItems += `[PARA LLEVAR]\n${itemsLlevar.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}\n`;
+    }
+    bloqueItems = bloqueItems.trimEnd();
+  } else {
+    bloqueItems = (orden.items || []).map((i) => `${i.cantidad}x ${i.nombre}`).join("\n");
+  }
 
   return (
 `*** COMANDA #${orden.numero} ***
+Servicio: ${etiquetaServicio(tipo)}
 Hora: ${orden.hora}
 Cliente/Nota: ${orden.cliente}
 -------------------------------
-${orden.items.map((i) => `${i.cantidad}x ${i.nombre}`).join("\n")}
+${bloqueItems}
 -------------------------------
-Total: $${orden.totalUsd.toFixed(2)} | Bs. ${orden.totalBs.toFixed(2)}
+Total: $${Number(orden.totalUsd || 0).toFixed(2)} | Bs. ${Number(orden.totalBs || 0).toFixed(2)}
 Pagos:
 ${lineasPago}
-${orden.vueltoUsd > 0 ? `Vuelto: $${orden.vueltoUsd.toFixed(2)}\n` : ""}Tasa: ${orden.tasa.toFixed(2)}`
+${orden.vueltoUsd > 0 ? `Vuelto: $${Number(orden.vueltoUsd).toFixed(2)}\n` : ""}Tasa: ${Number(orden.tasa || estado.tasa).toFixed(2)}`
   );
 }
 
@@ -359,18 +433,20 @@ function registrarPedido() {
 
   const cliente = document.getElementById("cliente-nombre").value.trim() || "Sin especificar";
   const ahora = new Date();
+  const itemsClonados = estado.carrito.map((i) => ({ ...i, servicio: i.servicio || "aqui" }));
 
   const orden = {
     numero: estado.correlativo,
     hora: ahora.toLocaleTimeString("es-VE"),
     cliente,
+    tipoServicio: resolverTipoServicioItems(itemsClonados),
     pagos: pagosValidos,
     metodoPago: pagosValidos.map((p) => p.metodo).join(" + "),
     vueltoUsd: Number(vueltoUsd.toFixed(2)),
     tasa: estado.tasa,
     totalUsd: Number(totalUsd.toFixed(2)),
     totalBs: Number(totalBs.toFixed(2)),
-    items: estado.carrito.map((i) => ({ ...i }))
+    items: itemsClonados
   };
 
   estado.ventas.push(orden);
@@ -392,6 +468,10 @@ function renderTodo() {
   renderCarrito();
   renderPagos();
 }
+
+document.querySelectorAll(".btn-servicio").forEach((btn) => {
+  btn.addEventListener("click", () => aplicarServicioATodoElCarrito(btn.dataset.servicio));
+});
 
 elInputTasa.inputMode = "decimal";
 elInputTasa.value = estado.tasa;
@@ -415,10 +495,168 @@ document.getElementById("btn-limpiar-carrito").addEventListener("click", () => {
 document.getElementById("btn-registrar-pedido").addEventListener("click", registrarPedido);
 
 // =========================================================
-// VENTANA / MODAL: PEDIDOS DEL DIA
+// VENTANA / MODAL: PEDIDOS DEL DIA + EDICION
 // =========================================================
 const modalPedidos = document.getElementById("modal-pedidos");
 const listaPedidosDia = document.getElementById("lista-pedidos-dia");
+
+const modalEditar = document.getElementById("modal-editar-pedido");
+const editarTituloNumero = document.getElementById("editar-titulo-numero");
+const editarCliente = document.getElementById("editar-cliente");
+const editarSelectProducto = document.getElementById("editar-agregar-producto");
+const editarListaItems = document.getElementById("editar-lista-items");
+const editarResumen = document.getElementById("editar-resumen");
+
+function poblarSelectProductosEdicion() {
+  editarSelectProducto.innerHTML = "";
+  MENU_INICIAL.forEach((p) => {
+    const opt = document.createElement("option");
+    opt.value = String(p.id);
+    opt.textContent = `${p.nombre} ($${p.precioUsd.toFixed(2)})`;
+    editarSelectProducto.appendChild(opt);
+  });
+}
+
+function abrirEditorPedido(idx) {
+  const orden = estado.ventas[idx];
+  if (!orden) return;
+  indiceEditando = idx;
+  borradorEdicion = {
+    cliente: orden.cliente || "Sin especificar",
+    items: (orden.items || []).map((i) => ({ ...i, servicio: i.servicio || "aqui" }))
+  };
+
+  editarTituloNumero.textContent = `#${orden.numero}`;
+  editarCliente.value = borradorEdicion.cliente;
+  poblarSelectProductosEdicion();
+  renderEditorItems();
+  modalEditar.classList.remove("oculto");
+}
+
+function renderEditorItems() {
+  if (!borradorEdicion) return;
+  editarListaItems.innerHTML = "";
+
+  if (borradorEdicion.items.length === 0) {
+    editarListaItems.innerHTML = "<p>Sin ítems en la comanda.</p>";
+  } else {
+    borradorEdicion.items.forEach((item, i) => {
+      const srv = item.servicio === "llevar" ? "llevar" : "aqui";
+      const fila = document.createElement("div");
+      fila.className = "editar-item-fila";
+      fila.innerHTML = `
+        <div>
+          <strong>${item.nombre}</strong> <small>($${Number(item.precioUsd || 0).toFixed(2)})</small>
+        </div>
+        <div class="editar-item-controles">
+          <button type="button" class="chip-servicio ${srv}" data-act="srv" data-i="${i}">
+            ${srv === "llevar" ? "Llevar" : "Aquí"}
+          </button>
+          <button type="button" class="btn-secundario btn-sm" data-act="menos" data-i="${i}">-</button>
+          <span><strong>${item.cantidad}</strong></span>
+          <button type="button" class="btn-secundario btn-sm" data-act="mas" data-i="${i}">+</button>
+        </div>
+      `;
+      editarListaItems.appendChild(fila);
+    });
+
+    editarListaItems.querySelectorAll("button").forEach((btn) => {
+      const i = Number(btn.dataset.i);
+      const act = btn.dataset.act;
+      btn.addEventListener("click", () => {
+        const it = borradorEdicion.items[i];
+        if (!it) return;
+        if (act === "srv") {
+          it.servicio = it.servicio === "llevar" ? "aqui" : "llevar";
+        } else if (act === "mas") {
+          it.cantidad += 1;
+        } else if (act === "menos") {
+          it.cantidad -= 1;
+          if (it.cantidad <= 0) borradorEdicion.items.splice(i, 1);
+        }
+        renderEditorItems();
+      });
+    });
+  }
+
+  const ordenOriginal = estado.ventas[indiceEditando];
+  const tasa = Number(ordenOriginal?.tasa) > 0 ? Number(ordenOriginal.tasa) : estado.tasa;
+  const nuevoTotalUsd = borradorEdicion.items.reduce(
+    (acc, it) => acc + (Number(it.precioUsd) || 0) * (Number(it.cantidad) || 0),
+    0
+  );
+  const nuevoTotalBs = nuevoTotalUsd * tasa;
+  const pagadoAnteriorUsd = (ordenOriginal?.pagos || []).reduce((acc, p) => acc + (Number(p.usd) || 0), 0);
+  const diferenciaUsd = nuevoTotalUsd - pagadoAnteriorUsd;
+
+  const tipoNuevo = resolverTipoServicioItems(borradorEdicion.items);
+  editarResumen.innerHTML = `
+    <div>Servicio: <strong>${etiquetaServicio(tipoNuevo)}</strong></div>
+    <div>Nuevo Total: <strong>$${nuevoTotalUsd.toFixed(2)}</strong> (Bs. ${nuevoTotalBs.toFixed(2)})</div>
+    ${
+      diferenciaUsd > 0.02
+        ? `<div class="saldo-falta">Falta por cubrir vs pago anterior: $${diferenciaUsd.toFixed(2)}</div>`
+        : ""
+    }
+  `;
+}
+
+document.getElementById("btn-editar-agregar-item").addEventListener("click", () => {
+  if (!borradorEdicion) return;
+  const idProd = Number(editarSelectProducto.value);
+  const prod = MENU_INICIAL.find((p) => p.id === idProd);
+  if (!prod) return;
+  const srvDef = resolverTipoServicioItems(borradorEdicion.items) === "llevar" ? "llevar" : "aqui";
+  const existente = borradorEdicion.items.find(
+    (it) => it.id === prod.id && (it.servicio || "aqui") === srvDef
+  );
+  if (existente) {
+    existente.cantidad += 1;
+  } else {
+    borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef });
+  }
+  renderEditorItems();
+});
+
+document.getElementById("btn-guardar-edicion").addEventListener("click", () => {
+  if (indiceEditando === null || !borradorEdicion) return;
+  if (borradorEdicion.items.length === 0) {
+    alert("La comanda debe tener al menos un producto.");
+    return;
+  }
+
+  const orden = estado.ventas[indiceEditando];
+  const tasa = Number(orden.tasa) > 0 ? Number(orden.tasa) : estado.tasa;
+  const nuevoTotalUsd = Number(
+    borradorEdicion.items
+      .reduce((acc, it) => acc + (Number(it.precioUsd) || 0) * (Number(it.cantidad) || 0), 0)
+      .toFixed(2)
+  );
+  const nuevoTotalBs = Number((nuevoTotalUsd * tasa).toFixed(2));
+
+  orden.cliente = editarCliente.value.trim() || "Sin especificar";
+  orden.items = borradorEdicion.items.map((it) => ({ ...it }));
+  orden.tipoServicio = resolverTipoServicioItems(orden.items);
+  orden.totalUsd = nuevoTotalUsd;
+  orden.totalBs = nuevoTotalBs;
+
+  guardarEstado();
+  if (ultimaOrdenRegistrada && ultimaOrdenRegistrada.numero === orden.numero) {
+    ultimaOrdenRegistrada = orden;
+    elComandaPreview.textContent = construirTextoComandaTablet(orden);
+  }
+
+  modalEditar.classList.add("oculto");
+  indiceEditando = null;
+  borradorEdicion = null;
+  pintarPedidosDelDia();
+});
+
+document.getElementById("btn-cancelar-edicion").addEventListener("click", () => {
+  modalEditar.classList.add("oculto");
+  indiceEditando = null;
+  borradorEdicion = null;
+});
 
 function pintarPedidosDelDia() {
   if (!Array.isArray(estado.ventas) || estado.ventas.length === 0) {
@@ -431,8 +669,9 @@ function pintarPedidosDelDia() {
     const card = document.createElement("div");
     card.className = "pedido-dia-card";
 
+    const tipoSrv = orden.tipoServicio || resolverTipoServicioItems(orden.items);
     const itemsTexto = (orden.items || [])
-      .map((i) => `${i.cantidad}x ${i.nombre}`)
+      .map((i) => `${i.cantidad}x ${i.nombre} [${i.servicio === "llevar" ? "Llevar" : "Aquí"}]`)
       .join(", ");
 
     const pagosTexto = (orden.pagos || [])
@@ -441,18 +680,23 @@ function pintarPedidosDelDia() {
 
     card.innerHTML = `
       <div class="pedido-dia-header">
-        <strong>#${orden.numero}</strong> — ${orden.hora || ""} — <span>${orden.cliente || "Sin especificar"}</span>
+        <strong>#${orden.numero}</strong> — <span class="chip-servicio ${tipoSrv}">${etiquetaServicio(tipoSrv)}</span> — ${orden.hora || ""} — <span>${orden.cliente || "Sin especificar"}</span>
       </div>
       <div class="pedido-dia-items">${itemsTexto}</div>
       <div class="pedido-dia-meta">
         Total: <strong>$${Number(orden.totalUsd || 0).toFixed(2)}</strong> (Bs. ${Number(orden.totalBs || 0).toFixed(2)})
         ${pagosTexto ? `<br><small>Pagos: ${pagosTexto}</small>` : ""}
       </div>
-      <button type="button" class="btn-secundario btn-sm" data-idx="${idx}">Imprimir comanda</button>
+      <div class="pedido-dia-acciones">
+        <button type="button" class="btn-secundario btn-sm" data-act="editar">Editar</button>
+        <button type="button" class="btn-secundario btn-sm" data-act="imprimir">Imprimir comanda</button>
+      </div>
     `;
 
-    const btnReimprimir = card.querySelector("button");
-    btnReimprimir.addEventListener("click", () => {
+    card.querySelector('[data-act="editar"]').addEventListener("click", () => {
+      abrirEditorPedido(idx);
+    });
+    card.querySelector('[data-act="imprimir"]').addEventListener("click", () => {
       printKitchenOrderBT(orden);
     });
 
@@ -895,9 +1139,12 @@ function buildOrderEscPosPackets(orden = {}) {
     packets.push(full);
   };
 
+  const tipoSrv = orden.tipoServicio || resolverTipoServicioItems(orden.items);
+
   pushPacket([ESC, 0x40, LF]);
   pushLinePacket("====================", { align: 1, bold: true });
   pushLinePacket(`COMANDA #${orden.numero ?? ""}`, { align: 1, bold: true, doubleSize: true });
+  pushLinePacket(etiquetaServicio(tipoSrv), { align: 1, bold: true });
   pushLinePacket("====================", { align: 1, bold: true });
   pushLinePacket("");
 
@@ -910,20 +1157,37 @@ function buildOrderEscPosPackets(orden = {}) {
   pushLinePacket("----------------------------");
 
   const items = Array.isArray(orden.items) ? orden.items : [];
-  items.forEach((item, idx) => {
-    const qty = item.cantidad ?? item.qty ?? 1;
-    const nombre = item.nombre ?? item.name ?? "Producto";
-    pushLinePacket(`ITEM ${idx + 1}:`, { bold: false });
-    envolverLineas(`${qty}x ${nombre}`, 16).forEach((l) =>
-      pushLinePacket(l, { bold: true, doubleSize: true })
-    );
-    if (item.notes) {
-      envolverLineas(`NOTA: ${item.notes}`, ANCHO_TICKET_SEGURO).forEach((l) =>
-        pushLinePacket(l, { bold: false })
-      );
+  const itemsAqui = items.filter((i) => (i.servicio || "aqui") === "aqui");
+  const itemsLlevar = items.filter((i) => i.servicio === "llevar");
+
+  const imprimirGrupo = (titulo, lista) => {
+    if (lista.length === 0) return;
+    if (tipoSrv === "mixto") {
+      pushLinePacket(`*** ${titulo} ***`, { align: 1, bold: true });
     }
-    pushLinePacket(" - - - - - - - - - - - - - -");
-  });
+    lista.forEach((item, idx) => {
+      const qty = item.cantidad ?? item.qty ?? 1;
+      const nombre = item.nombre ?? item.name ?? "Producto";
+      const tag = tipoSrv !== "mixto" ? "" : item.servicio === "llevar" ? " [LLEVAR]" : " [AQUI]";
+      pushLinePacket(`ITEM ${idx + 1}:${tag}`, { bold: false });
+      envolverLineas(`${qty}x ${nombre}`, 16).forEach((l) =>
+        pushLinePacket(l, { bold: true, doubleSize: true })
+      );
+      if (item.notes) {
+        envolverLineas(`NOTA: ${item.notes}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+          pushLinePacket(l, { bold: false })
+        );
+      }
+      pushLinePacket(" - - - - - - - - - - - - - -");
+    });
+  };
+
+  if (tipoSrv === "mixto") {
+    imprimirGrupo("COMER AQUI", itemsAqui);
+    imprimirGrupo("PARA LLEVAR", itemsLlevar);
+  } else {
+    imprimirGrupo("", items);
+  }
 
   const totalUsd = Number(orden.totalUsd || 0).toFixed(2);
   const totalBs = Number(orden.totalBs || 0).toFixed(2);

@@ -134,6 +134,46 @@ button:disabled {
   font-size: 1rem;
 }
 
+.servicio-selector {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.btn-servicio {
+  background: #e5e7eb;
+  color: #111827;
+  padding: 8px 6px;
+  font-size: 0.85rem;
+}
+
+.btn-servicio.activo {
+  background: #1f2937;
+  color: #fff;
+}
+
+.chip-servicio {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: bold;
+}
+
+.chip-servicio.aqui {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.chip-servicio.llevar {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.chip-servicio.mixto {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
 .pagos-header {
   display: flex;
   justify-content: space-between;
@@ -202,6 +242,13 @@ button:disabled {
   gap: 8px;
 }
 
+.carrito-item-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
 .totales {
   background: #f9fafb;
   padding: 12px;
@@ -258,7 +305,6 @@ button:disabled {
   gap: 12px;
 }
 
-/* Ventana de Pedidos del Día */
 .pedidos-dia-lista {
   max-height: 60vh;
   overflow-y: auto;
@@ -289,6 +335,57 @@ button:disabled {
 .pedido-dia-meta {
   font-size: 0.85rem;
   color: #4b5563;
+}
+
+.pedido-dia-acciones {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.editar-agregar-fila {
+  display: flex;
+  gap: 8px;
+}
+
+.editar-agregar-fila select {
+  flex: 1;
+}
+
+.editar-items-lista {
+  max-height: 40vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.editar-item-fila {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #f9fafb;
+}
+
+.editar-item-controles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.editar-resumen {
+  background: #f9fafb;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 0.92rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 
 .acciones-cierre {
