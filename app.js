@@ -18,6 +18,21 @@ const OPCIONES_VARIANTE = {
   perro_jumbo_esp: ["Polaca", "Alemana", "Chorifrito", "Picante", "Frankfurt"]
 };
 
+const EXTRAS_PERRO = [
+  "Sin cebolla",
+  "Sin repollo",
+  "Sin papas",
+  "Solo papas",
+  "Sin salsa de tomate",
+  "Sin mostaza",
+  "Sin salsa de la casa",
+  "Pocas salsas"
+];
+
+function esPerroCaliente(id) {
+  return id >= 1 && id <= 6;
+}
+
 function obtenerTipoVarianteProducto(id) {
   if (id === 7 || id === 8) return "hamburguesa";
   if (id === 9) return "maxiburger";
@@ -103,7 +118,6 @@ function aplicarModoServicio(nuevoModo) {
     });
     estado.alternadorMixto = nuevoModo;
   } else if (nuevoModo === "mixto") {
-    // Reparte en unidades si el carrito ya tiene productos para que Mixto sea visible de inmediato
     const expandido = [];
     estado.carrito.forEach((item) => {
       const cant = Math.max(1, Number(item.cantidad) || 1);
@@ -136,11 +150,18 @@ function consolidarCarrito(lista) {
   lista.forEach((it) => {
     const srv = it.servicio === "llevar" ? "llevar" : "aqui";
     const varnt = it.variante || "";
-    const key = `${it.id}|${srv}|${varnt}`;
+    const extras = Array.isArray(it.extras) ? [...it.extras].sort().join(",") : "";
+    const key = `${it.id}|${srv}|${varnt}|${extras}`;
     if (mapa.has(key)) {
       mapa.get(key).cantidad += Number(it.cantidad) || 1;
     } else {
-      mapa.set(key, { ...it, cantidad: Number(it.cantidad) || 1, servicio: srv, variante: varnt });
+      mapa.set(key, {
+        ...it,
+        cantidad: Number(it.cantidad) || 1,
+        servicio: srv,
+        variante: varnt,
+        extras: Array.isArray(it.extras) ? [...it.extras] : []
+      });
     }
   });
   return Array.from(mapa.values());
@@ -245,9 +266,14 @@ function renderMenu() {
     btn.type = "button";
     btn.className = "producto-card";
     const opts = obtenerOpcionesVariante(prod.id);
+    const hintExtras = esPerroCaliente(prod.id) ? "Extras/sin salsas" : "";
+    const hint = [opts.length ? `Elegir: ${opts.join(" / ")}` : "", hintExtras]
+      .filter(Boolean)
+      .join(" · ");
+
     btn.innerHTML = `
       <strong>${prod.nombre}</strong>
-      ${opts.length > 0 ? `<small class="producto-hint">Elegir: ${opts.join(" / ")}</small>` : ""}
+      ${hint ? `<small class="producto-hint">${hint}</small>` : ""}
       <span class="producto-precio-usd">$${prod.precioUsd.toFixed(2)}</span>
       <span class="producto-precio-bs">Bs. ${formatoBs(prod.precioUsd)}</span>
     `;
@@ -270,9 +296,8 @@ function agregarAlCarrito(prod) {
   const servicioItem = siguienteServicioParaNuevoItem();
   const variante = variantePorDefecto(prod.id);
 
-  // Si tiene variante, se agrega como unidad separada para especificar cada una fácilmente
-  if (variante) {
-    estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante });
+  if (variante || esPerroCaliente(prod.id)) {
+    estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante, extras: [] });
   } else {
     const existente = estado.carrito.find(
       (item) => item.id === prod.id && (item.servicio || "aqui") === servicioItem && !item.variante
@@ -280,7 +305,7 @@ function agregarAlCarrito(prod) {
     if (existente) {
       existente.cantidad += 1;
     } else {
-      estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante: "" });
+      estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante: "", extras: [] });
     }
   }
 
@@ -318,6 +343,30 @@ function cambiarVarianteItem(idx, nuevaVariante) {
   item.variante = nuevaVariante;
 }
 
+function alternarExtraItem(idx, extra) {
+  const item = estado.carrito[idx];
+  if (!item) return;
+  if (!Array.isArray(item.extras)) item.extras = [];
+  const pos = item.extras.indexOf(extra);
+  if (pos >= 0) {
+    item.extras.splice(pos, 1);
+  } else {
+    item.extras.push(extra);
+  }
+  renderCarrito();
+}
+
+function renderExtrasChips(listaExtras = [], onClickExpr) {
+  return `
+    <div class="extras-grid">
+      ${EXTRAS_PERRO.map((ext) => {
+        const activa = listaExtras.includes(ext);
+        return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" onclick="${onClickExpr(ext)}">${ext}</button>`;
+      }).join("")}
+    </div>
+  `;
+}
+
 function renderCarrito() {
   elCarrito.innerHTML = "";
   if (estado.carrito.length === 0) {
@@ -337,6 +386,10 @@ function renderCarrito() {
         selectHtml = `<select class="select-variante" onchange="cambiarVarianteItem(${idx}, this.value)">${opcionesHtml}</select>`;
       }
 
+      const extrasHtml = esPerroCaliente(item.id)
+        ? renderExtrasChips(item.extras || [], (ext) => `alternarExtraItem(${idx}, '${ext.replace(/'/g, "\\'")}')`)
+        : "";
+
       li.innerHTML = `
         <div class="carrito-item-info">
           <span>${item.cantidad}x ${item.nombre} ($${(item.precioUsd * item.cantidad).toFixed(2)})</span>
@@ -346,6 +399,7 @@ function renderCarrito() {
             </button>
             ${selectHtml}
           </div>
+          ${extrasHtml}
         </div>
         <div>
           <button type="button" class="btn-secundario" onclick="cambiarCantidad(${idx}, -1)">-</button>
@@ -474,7 +528,9 @@ document.getElementById("btn-agregar-pago").addEventListener("click", () => {
 
 function formatoItemLinea(item) {
   const varTxt = item.variante ? ` (${item.variante})` : "";
-  return `${item.cantidad}x ${item.nombre}${varTxt}`;
+  const extrasArr = Array.isArray(item.extras) ? item.extras : [];
+  const extrasTxt = extrasArr.length > 0 ? ` — ${extrasArr.join(", ")}` : "";
+  return `${item.cantidad}x ${item.nombre}${varTxt}${extrasTxt}`;
 }
 
 function construirTextoComandaTablet(orden) {
@@ -544,7 +600,8 @@ function registrarPedido() {
   const itemsClonados = estado.carrito.map((i) => ({
     ...i,
     servicio: i.servicio || "aqui",
-    variante: i.variante || variantePorDefecto(i.id)
+    variante: i.variante || variantePorDefecto(i.id),
+    extras: Array.isArray(i.extras) ? [...i.extras] : []
   }));
 
   const orden = {
@@ -642,7 +699,8 @@ function abrirEditorPedido(idx) {
     items: (orden.items || []).map((i) => ({
       ...i,
       servicio: i.servicio || "aqui",
-      variante: i.variante || variantePorDefecto(i.id)
+      variante: i.variante || variantePorDefecto(i.id),
+      extras: Array.isArray(i.extras) ? [...i.extras] : []
     }))
   };
 
@@ -674,10 +732,22 @@ function renderEditorItems() {
         selectHtml = `<select class="select-variante" data-act="var" data-i="${i}">${opcionesHtml}</select>`;
       }
 
+      const extrasHtml = esPerroCaliente(item.id)
+        ? `
+          <div class="extras-grid">
+            ${EXTRAS_PERRO.map((ext) => {
+              const activa = (item.extras || []).includes(ext);
+              return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" data-act="ext" data-i="${i}" data-ext="${ext}">${ext}</button>`;
+            }).join("")}
+          </div>
+        `
+        : "";
+
       fila.innerHTML = `
         <div class="carrito-item-info">
           <strong>${item.nombre}</strong> <small>($${Number(item.precioUsd || 0).toFixed(2)})</small>
           ${selectHtml}
+          ${extrasHtml}
         </div>
         <div class="editar-item-controles">
           <button type="button" class="chip-servicio ${srv}" data-act="srv" data-i="${i}">
@@ -704,6 +774,12 @@ function renderEditorItems() {
         } else if (act === "menos") {
           it.cantidad -= 1;
           if (it.cantidad <= 0) borradorEdicion.items.splice(i, 1);
+        } else if (act === "ext") {
+          const ext = btn.dataset.ext;
+          if (!Array.isArray(it.extras)) it.extras = [];
+          const pos = it.extras.indexOf(ext);
+          if (pos >= 0) it.extras.splice(pos, 1);
+          else it.extras.push(ext);
         }
         renderEditorItems();
       });
@@ -749,8 +825,8 @@ document.getElementById("btn-editar-agregar-item").addEventListener("click", () 
   const srvDef = resolverTipoServicioItems(borradorEdicion.items) === "llevar" ? "llevar" : "aqui";
   const variante = variantePorDefecto(prod.id);
 
-  if (variante) {
-    borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante });
+  if (variante || esPerroCaliente(prod.id)) {
+    borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante, extras: [] });
   } else {
     const existente = borradorEdicion.items.find(
       (it) => it.id === prod.id && (it.servicio || "aqui") === srvDef && !it.variante
@@ -758,7 +834,7 @@ document.getElementById("btn-editar-agregar-item").addEventListener("click", () 
     if (existente) {
       existente.cantidad += 1;
     } else {
-      borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante: "" });
+      borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante: "", extras: [] });
     }
   }
   renderEditorItems();
@@ -1321,6 +1397,11 @@ function buildOrderEscPosPackets(orden = {}) {
       );
       if (item.variante) {
         envolverLineas(`TIPO: ${item.variante}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+          pushLinePacket(l, { bold: true })
+        );
+      }
+      if (Array.isArray(item.extras) && item.extras.length > 0) {
+        envolverLineas(`EXTRAS: ${item.extras.join(", ")}`, ANCHO_TICKET_SEGURO).forEach((l) =>
           pushLinePacket(l, { bold: true })
         );
       }
