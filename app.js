@@ -9,7 +9,8 @@ const MENU_INICIAL = [
   { id: 8, nombre: "Hamburguesa especial", precioUsd: 7.0 },
   { id: 9, nombre: "Maxiburger", precioUsd: 9.0 },
   { id: 10, nombre: "Nestea", precioUsd: 1.5 },
-  { id: 11, nombre: "Refresco 1 litro", precioUsd: 2.0 }
+  { id: 11, nombre: "Refresco 1 litro", precioUsd: 2.0 },
+  { id: 999, nombre: "Otro", precioUsd: 0, esManual: true }
 ];
 
 const OPCIONES_VARIANTE = {
@@ -29,8 +30,31 @@ const EXTRAS_PERRO = [
   "Pocas salsas"
 ];
 
+const EXTRAS_HAMBURGUESA = [
+  "Sin queso",
+  "Sin tocineta",
+  "Sin huevo",
+  "Sin lechuga",
+  "Sin tomate",
+  "Sin cebolla",
+  "Sin salsa de tomate",
+  "Sin mostaza",
+  "Sin salsa de la casa",
+  "En pan de jumbo"
+];
+
 function esPerroCaliente(id) {
   return id >= 1 && id <= 6;
+}
+
+function esHamburguesa(id) {
+  return id === 7 || id === 8 || id === 9;
+}
+
+function obtenerExtrasDisponibles(id) {
+  if (esPerroCaliente(id)) return EXTRAS_PERRO;
+  if (esHamburguesa(id)) return EXTRAS_HAMBURGUESA;
+  return [];
 }
 
 function obtenerTipoVarianteProducto(id) {
@@ -63,6 +87,7 @@ const ANCHO_TICKET = 32;
 
 let estado = {
   tasa: Number(localStorage.getItem("pos_tasa")) || 45.0,
+  tasaFecha: localStorage.getItem("pos_tasa_fecha") || "",
   carrito: [],
   servicioModo: "aqui", // "aqui" | "llevar" | "mixto"
   alternadorMixto: "aqui",
@@ -75,6 +100,7 @@ let ultimaOrdenRegistrada = null;
 let imprimiendoBT = false;
 let indiceEditando = null;
 let borradorEdicion = null;
+let destinoEdicionOtro = false;
 
 const elProductos = document.getElementById("lista-productos");
 const elCarrito = document.getElementById("lista-carrito");
@@ -88,6 +114,11 @@ const elEstadoConexion = document.getElementById("estado-conexion");
 const elNumComanda = document.getElementById("numero-comanda");
 const elComandaPreview = document.getElementById("vista-comanda");
 const elBtnImprimirUltimo = document.getElementById("btn-imprimir-ultimo");
+
+const modalOtro = document.getElementById("modal-otro-producto");
+const otroNombre = document.getElementById("otro-nombre");
+const otroPrecio = document.getElementById("otro-precio");
+const otroDescripcion = document.getElementById("otro-descripcion");
 
 function etiquetaServicio(tipo) {
   if (tipo === "llevar") return "PARA LLEVAR";
@@ -151,7 +182,8 @@ function consolidarCarrito(lista) {
     const srv = it.servicio === "llevar" ? "llevar" : "aqui";
     const varnt = it.variante || "";
     const extras = Array.isArray(it.extras) ? [...it.extras].sort().join(",") : "";
-    const key = `${it.id}|${srv}|${varnt}|${extras}`;
+    const desc = (it.descripcion || "").trim();
+    const key = `${it.id}|${it.nombre}|${srv}|${varnt}|${extras}|${desc}|${Number(it.precioUsd) || 0}`;
     if (mapa.has(key)) {
       mapa.get(key).cantidad += Number(it.cantidad) || 1;
     } else {
@@ -160,7 +192,8 @@ function consolidarCarrito(lista) {
         cantidad: Number(it.cantidad) || 1,
         servicio: srv,
         variante: varnt,
-        extras: Array.isArray(it.extras) ? [...it.extras] : []
+        extras: Array.isArray(it.extras) ? [...it.extras] : [],
+        descripcion: desc
       });
     }
   });
@@ -176,30 +209,75 @@ function formatoBs(montoUsd) {
 
 function guardarEstado() {
   localStorage.setItem("pos_tasa", String(estado.tasa));
+  localStorage.setItem("pos_tasa_fecha", String(estado.tasaFecha || ""));
   localStorage.setItem("pos_ventas", JSON.stringify(estado.ventas));
   localStorage.setItem("pos_correlativo", String(estado.correlativo));
 }
 
-async function obtenerTasaAutomatica() {
-  elEstadoConexion.textContent = "Consultando tasa...";
+function parsearFechaValor(raw) {
+  if (!raw) return 0;
+  const ts = Date.parse(String(raw));
+  return Number.isNaN(ts) ? 0 : ts;
+}
+
+async function consultarFuenteTasa(url, parser) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
   try {
-    const resp = await fetch("https://ve.dolarapi.com/v1/dolares/oficial");
-    if (!resp.ok) throw new Error("Respuesta no válida");
+    const resp = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+    if (!resp.ok) return null;
     const data = await resp.json();
-    if (data && typeof data.promedio === "number" && data.promedio > 0) {
-      estado.tasa = Number(data.promedio.toFixed(2));
-      elInputTasa.value = estado.tasa;
-      elEstadoConexion.textContent = `Tasa BCV auto: Bs. ${estado.tasa.toFixed(2)}`;
-      guardarEstado();
-      sincronizarPagoUnicoSiAplica();
-      renderTodo();
-      return;
-    }
-    throw new Error("Formato de tasa inesperado");
-  } catch (err) {
-    elInputTasa.value = estado.tasa;
-    elEstadoConexion.textContent = `Sin red / Respaldo: Bs. ${estado.tasa.toFixed(2)}`;
+    return parser(data);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+async function obtenerTasaAutomatica() {
+  elEstadoConexion.textContent = "Consultando tasa BCV...";
+  const fuentes = [
+    await consultarFuenteTasa("https://bcv.today/api/v1/rate.json", (d) => {
+      const val = Number(d?.USD);
+      if (!val || val <= 0) return null;
+      const fecha = d?.effective_date || d?.date || d?.updated_at || "";
+      return { fuente: "BCV Today", valor: val, fecha, ts: parsearFechaValor(fecha) };
+    }),
+    await consultarFuenteTasa("https://ve.dolarapi.com/v1/dolares/oficial", (d) => {
+      const val = Number(d?.promedio);
+      if (!val || val <= 0) return null;
+      const fecha = d?.fechaActualizacion || "";
+      return { fuente: "DolarAPI", valor: val, fecha, ts: parsearFechaValor(fecha) };
+    }),
+    await consultarFuenteTasa("https://cotizave.com/v2/fx/VE/rates", (d) => {
+      const lista = Array.isArray(d?.rates) ? d.rates : [];
+      const bcv = lista.find((r) => r?.id === "ve-bcv") || lista[0];
+      const val = Number(bcv?.mid);
+      if (!val || val <= 0) return null;
+      const fecha = bcv?.effective_date || bcv?.updated_at || "";
+      return { fuente: "Cotizave", valor: val, fecha, ts: parsearFechaValor(fecha) };
+    })
+  ].filter(Boolean);
+
+  if (fuentes.length > 0) {
+    // Prioriza la tasa con fecha valor más reciente (ej. la publicada en la tarde para el día siguiente)
+    fuentes.sort((a, b) => (b.ts - a.ts) || (b.valor - a.valor));
+    const mejor = fuentes[0];
+    estado.tasa = Number(mejor.valor.toFixed(2));
+    estado.tasaFecha = String(mejor.fecha || "").slice(0, 10);
+    elInputTasa.value = estado.tasa;
+    const fechaTxt = estado.tasaFecha ? ` (${estado.tasaFecha})` : "";
+    elEstadoConexion.textContent = `Tasa ${mejor.fuente}${fechaTxt}: Bs. ${estado.tasa.toFixed(2)}`;
+    guardarEstado();
+    sincronizarPagoUnicoSiAplica();
+    renderTodo();
+    return;
+  }
+
+  elInputTasa.value = estado.tasa;
+  const fechaTxt = estado.tasaFecha ? ` (${estado.tasaFecha})` : "";
+  elEstadoConexion.textContent = `Sin red / Respaldo${fechaTxt}: Bs. ${estado.tasa.toFixed(2)}`;
 }
 
 function calcularTotales() {
@@ -264,23 +342,90 @@ function renderMenu() {
   MENU_INICIAL.forEach((prod) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "producto-card";
+    btn.className = "producto-card" + (prod.esManual ? " producto-manual" : "");
     const opts = obtenerOpcionesVariante(prod.id);
-    const hintExtras = esPerroCaliente(prod.id) ? "Extras/sin salsas" : "";
-    const hint = [opts.length ? `Elegir: ${opts.join(" / ")}` : "", hintExtras]
-      .filter(Boolean)
-      .join(" · ");
+    const hintExtras = obtenerExtrasDisponibles(prod.id).length > 0 ? "Extras/sin salsas" : "";
+    const hint = prod.esManual
+      ? "Nombre, precio y descripción"
+      : [opts.length ? `Elegir: ${opts.join(" / ")}` : "", hintExtras]
+          .filter(Boolean)
+          .join(" · ");
 
     btn.innerHTML = `
       <strong>${prod.nombre}</strong>
       ${hint ? `<small class="producto-hint">${hint}</small>` : ""}
-      <span class="producto-precio-usd">$${prod.precioUsd.toFixed(2)}</span>
-      <span class="producto-precio-bs">Bs. ${formatoBs(prod.precioUsd)}</span>
+      ${
+        prod.esManual
+          ? `<span class="producto-precio-usd">Manual</span>`
+          : `<span class="producto-precio-usd">$${prod.precioUsd.toFixed(2)}</span>
+             <span class="producto-precio-bs">Bs. ${formatoBs(prod.precioUsd)}</span>`
+      }
     `;
-    btn.addEventListener("click", () => agregarAlCarrito(prod));
+    btn.addEventListener("click", () => {
+      if (prod.esManual) {
+        abrirModalOtro(false);
+      } else {
+        agregarAlCarrito(prod);
+      }
+    });
     elProductos.appendChild(btn);
   });
 }
+
+function abrirModalOtro(desdeEdicion = false) {
+  destinoEdicionOtro = desdeEdicion;
+  otroNombre.value = "";
+  otroPrecio.value = "";
+  otroDescripcion.value = "";
+  modalOtro.classList.remove("oculto");
+  otroNombre.focus();
+}
+
+document.getElementById("btn-cancelar-otro").addEventListener("click", () => {
+  modalOtro.classList.add("oculto");
+  destinoEdicionOtro = false;
+});
+
+document.getElementById("btn-confirmar-otro").addEventListener("click", () => {
+  const nombre = otroNombre.value.trim();
+  const precio = parseFloat(otroPrecio.value);
+  const descripcion = otroDescripcion.value.trim();
+
+  if (!nombre) {
+    alert("Escribe el nombre del producto.");
+    return;
+  }
+  if (isNaN(precio) || precio <= 0) {
+    alert("Ingresa un precio válido mayor a 0.");
+    return;
+  }
+
+  const itemManual = {
+    id: 999,
+    nombre,
+    precioUsd: Number(precio.toFixed(2)),
+    cantidad: 1,
+    variante: "",
+    extras: [],
+    descripcion
+  };
+
+  if (destinoEdicionOtro && borradorEdicion) {
+    const srvDef = resolverTipoServicioItems(borradorEdicion.items) === "llevar" ? "llevar" : "aqui";
+    borradorEdicion.items.push({ ...itemManual, servicio: srvDef });
+    renderEditorItems();
+  } else {
+    const servicioItem = siguienteServicioParaNuevoItem();
+    estado.carrito.push({ ...itemManual, servicio: servicioItem });
+    sincronizarPagoUnicoSiAplica();
+    actualizarBotonesServicio();
+    renderCarrito();
+    renderPagos();
+  }
+
+  modalOtro.classList.add("oculto");
+  destinoEdicionOtro = false;
+});
 
 function siguienteServicioParaNuevoItem() {
   if (estado.servicioModo === "llevar") return "llevar";
@@ -296,16 +441,34 @@ function agregarAlCarrito(prod) {
   const servicioItem = siguienteServicioParaNuevoItem();
   const variante = variantePorDefecto(prod.id);
 
-  if (variante || esPerroCaliente(prod.id)) {
-    estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante, extras: [] });
+  if (variante || obtenerExtrasDisponibles(prod.id).length > 0) {
+    estado.carrito.push({
+      ...prod,
+      cantidad: 1,
+      servicio: servicioItem,
+      variante,
+      extras: [],
+      descripcion: ""
+    });
   } else {
     const existente = estado.carrito.find(
-      (item) => item.id === prod.id && (item.servicio || "aqui") === servicioItem && !item.variante
+      (item) =>
+        item.id === prod.id &&
+        (item.servicio || "aqui") === servicioItem &&
+        !item.variante &&
+        !item.descripcion
     );
     if (existente) {
       existente.cantidad += 1;
     } else {
-      estado.carrito.push({ ...prod, cantidad: 1, servicio: servicioItem, variante: "", extras: [] });
+      estado.carrito.push({
+        ...prod,
+        cantidad: 1,
+        servicio: servicioItem,
+        variante: "",
+        extras: [],
+        descripcion: ""
+      });
     }
   }
 
@@ -356,13 +519,15 @@ function alternarExtraItem(idx, extra) {
   renderCarrito();
 }
 
-function renderExtrasChips(listaExtras = [], onClickExpr) {
+function renderExtrasChips(opciones, listaExtras = [], onClickExpr) {
   return `
     <div class="extras-grid">
-      ${EXTRAS_PERRO.map((ext) => {
-        const activa = listaExtras.includes(ext);
-        return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" onclick="${onClickExpr(ext)}">${ext}</button>`;
-      }).join("")}
+      ${opciones
+        .map((ext) => {
+          const activa = listaExtras.includes(ext);
+          return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" onclick="${onClickExpr(ext)}">${ext}</button>`;
+        })
+        .join("")}
     </div>
   `;
 }
@@ -375,6 +540,7 @@ function renderCarrito() {
     estado.carrito.forEach((item, idx) => {
       const srv = item.servicio === "llevar" ? "llevar" : "aqui";
       const opts = obtenerOpcionesVariante(item.id);
+      const extrasDisp = obtenerExtrasDisponibles(item.id);
       const li = document.createElement("li");
       li.className = "carrito-item";
 
@@ -386,13 +552,23 @@ function renderCarrito() {
         selectHtml = `<select class="select-variante" onchange="cambiarVarianteItem(${idx}, this.value)">${opcionesHtml}</select>`;
       }
 
-      const extrasHtml = esPerroCaliente(item.id)
-        ? renderExtrasChips(item.extras || [], (ext) => `alternarExtraItem(${idx}, '${ext.replace(/'/g, "\\'")}')`)
+      const extrasHtml =
+        extrasDisp.length > 0
+          ? renderExtrasChips(
+              extrasDisp,
+              item.extras || [],
+              (ext) => `alternarExtraItem(${idx}, '${ext.replace(/'/g, "\\'")}')`
+            )
+          : "";
+
+      const descHtml = item.descripcion
+        ? `<small class="producto-desc">Desc: ${item.descripcion}</small>`
         : "";
 
       li.innerHTML = `
         <div class="carrito-item-info">
           <span>${item.cantidad}x ${item.nombre} ($${(item.precioUsd * item.cantidad).toFixed(2)})</span>
+          ${descHtml}
           <div class="carrito-item-tags">
             <button type="button" class="chip-servicio ${srv}" onclick="alternarServicioItem(${idx})">
               ${srv === "llevar" ? "Para llevar" : "Comer aquí"}
@@ -530,7 +706,8 @@ function formatoItemLinea(item) {
   const varTxt = item.variante ? ` (${item.variante})` : "";
   const extrasArr = Array.isArray(item.extras) ? item.extras : [];
   const extrasTxt = extrasArr.length > 0 ? ` — ${extrasArr.join(", ")}` : "";
-  return `${item.cantidad}x ${item.nombre}${varTxt}${extrasTxt}`;
+  const descTxt = item.descripcion ? ` [${item.descripcion}]` : "";
+  return `${item.cantidad}x ${item.nombre}${varTxt}${extrasTxt}${descTxt}`;
 }
 
 function construirTextoComandaTablet(orden) {
@@ -601,7 +778,8 @@ function registrarPedido() {
     ...i,
     servicio: i.servicio || "aqui",
     variante: i.variante || variantePorDefecto(i.id),
-    extras: Array.isArray(i.extras) ? [...i.extras] : []
+    extras: Array.isArray(i.extras) ? [...i.extras] : [],
+    descripcion: (i.descripcion || "").trim()
   }));
 
   const orden = {
@@ -650,6 +828,7 @@ elInputTasa.addEventListener("change", () => {
   const nuevaTasa = parseFloat(elInputTasa.value);
   if (!isNaN(nuevaTasa) && nuevaTasa > 0) {
     estado.tasa = nuevaTasa;
+    estado.tasaFecha = "";
     elEstadoConexion.textContent = `Tasa manual: Bs. ${estado.tasa.toFixed(2)}`;
     guardarEstado();
     sincronizarPagoUnicoSiAplica();
@@ -685,7 +864,7 @@ function poblarSelectProductosEdicion() {
   MENU_INICIAL.forEach((p) => {
     const opt = document.createElement("option");
     opt.value = String(p.id);
-    opt.textContent = `${p.nombre} ($${p.precioUsd.toFixed(2)})`;
+    opt.textContent = p.esManual ? "Otro (manual)" : `${p.nombre} ($${p.precioUsd.toFixed(2)})`;
     editarSelectProducto.appendChild(opt);
   });
 }
@@ -700,7 +879,8 @@ function abrirEditorPedido(idx) {
       ...i,
       servicio: i.servicio || "aqui",
       variante: i.variante || variantePorDefecto(i.id),
-      extras: Array.isArray(i.extras) ? [...i.extras] : []
+      extras: Array.isArray(i.extras) ? [...i.extras] : [],
+      descripcion: i.descripcion || ""
     }))
   };
 
@@ -721,6 +901,7 @@ function renderEditorItems() {
     borradorEdicion.items.forEach((item, i) => {
       const srv = item.servicio === "llevar" ? "llevar" : "aqui";
       const opts = obtenerOpcionesVariante(item.id);
+      const extrasDisp = obtenerExtrasDisponibles(item.id);
       const fila = document.createElement("div");
       fila.className = "editar-item-fila";
 
@@ -732,20 +913,28 @@ function renderEditorItems() {
         selectHtml = `<select class="select-variante" data-act="var" data-i="${i}">${opcionesHtml}</select>`;
       }
 
-      const extrasHtml = esPerroCaliente(item.id)
-        ? `
-          <div class="extras-grid">
-            ${EXTRAS_PERRO.map((ext) => {
-              const activa = (item.extras || []).includes(ext);
-              return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" data-act="ext" data-i="${i}" data-ext="${ext}">${ext}</button>`;
-            }).join("")}
-          </div>
-        `
+      const extrasHtml =
+        extrasDisp.length > 0
+          ? `
+            <div class="extras-grid">
+              ${extrasDisp
+                .map((ext) => {
+                  const activa = (item.extras || []).includes(ext);
+                  return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" data-act="ext" data-i="${i}" data-ext="${ext}">${ext}</button>`;
+                })
+                .join("")}
+            </div>
+          `
+          : "";
+
+      const descHtml = item.descripcion
+        ? `<small class="producto-desc">Desc: ${item.descripcion}</small>`
         : "";
 
       fila.innerHTML = `
         <div class="carrito-item-info">
           <strong>${item.nombre}</strong> <small>($${Number(item.precioUsd || 0).toFixed(2)})</small>
+          ${descHtml}
           ${selectHtml}
           ${extrasHtml}
         </div>
@@ -822,19 +1011,39 @@ document.getElementById("btn-editar-agregar-item").addEventListener("click", () 
   const idProd = Number(editarSelectProducto.value);
   const prod = MENU_INICIAL.find((p) => p.id === idProd);
   if (!prod) return;
+
+  if (prod.esManual) {
+    abrirModalOtro(true);
+    return;
+  }
+
   const srvDef = resolverTipoServicioItems(borradorEdicion.items) === "llevar" ? "llevar" : "aqui";
   const variante = variantePorDefecto(prod.id);
 
-  if (variante || esPerroCaliente(prod.id)) {
-    borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante, extras: [] });
+  if (variante || obtenerExtrasDisponibles(prod.id).length > 0) {
+    borradorEdicion.items.push({
+      ...prod,
+      cantidad: 1,
+      servicio: srvDef,
+      variante,
+      extras: [],
+      descripcion: ""
+    });
   } else {
     const existente = borradorEdicion.items.find(
-      (it) => it.id === prod.id && (it.servicio || "aqui") === srvDef && !it.variante
+      (it) => it.id === prod.id && (it.servicio || "aqui") === srvDef && !it.variante && !it.descripcion
     );
     if (existente) {
       existente.cantidad += 1;
     } else {
-      borradorEdicion.items.push({ ...prod, cantidad: 1, servicio: srvDef, variante: "", extras: [] });
+      borradorEdicion.items.push({
+        ...prod,
+        cantidad: 1,
+        servicio: srvDef,
+        variante: "",
+        extras: [],
+        descripcion: ""
+      });
     }
   }
   renderEditorItems();
@@ -892,9 +1101,12 @@ function pintarPedidosDelDia() {
     card.className = "pedido-dia-card";
 
     const tipoSrv = orden.tipoServicio || resolverTipoServicioItems(orden.items);
-    const itemsTexto = (orden.items || [])
-      .map((i) => `${formatoItemLinea(i)} [${i.servicio === "llevar" ? "Llevar" : "Aquí"}]`)
-      .join(", ");
+    const itemsLineasHtml = (orden.items || [])
+      .map((i) => {
+        const srvBadge = i.servicio === "llevar" ? "Llevar" : "Aquí";
+        return `<div class="pedido-dia-linea">• ${formatoItemLinea(i)} <strong>[${srvBadge}]</strong></div>`;
+      })
+      .join("");
 
     const pagosTexto = (orden.pagos || [])
       .map((p) => `${p.metodo}: $${Number(p.usd || 0).toFixed(2)}`)
@@ -904,7 +1116,7 @@ function pintarPedidosDelDia() {
       <div class="pedido-dia-header">
         <strong>#${orden.numero}</strong> — <span class="chip-servicio ${tipoSrv}">${etiquetaServicio(tipoSrv)}</span> — ${orden.hora || ""} — <span>${orden.cliente || "Sin especificar"}</span>
       </div>
-      <div class="pedido-dia-items">${itemsTexto}</div>
+      <div class="pedido-dia-items">${itemsLineasHtml}</div>
       <div class="pedido-dia-meta">
         Total: <strong>$${Number(orden.totalUsd || 0).toFixed(2)}</strong> (Bs. ${Number(orden.totalBs || 0).toFixed(2)})
         ${pagosTexto ? `<br><small>Pagos: ${pagosTexto}</small>` : ""}
@@ -1402,6 +1614,11 @@ function buildOrderEscPosPackets(orden = {}) {
       }
       if (Array.isArray(item.extras) && item.extras.length > 0) {
         envolverLineas(`EXTRAS: ${item.extras.join(", ")}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+          pushLinePacket(l, { bold: true })
+        );
+      }
+      if (item.descripcion) {
+        envolverLineas(`DESC: ${item.descripcion}`, ANCHO_TICKET_SEGURO).forEach((l) =>
           pushLinePacket(l, { bold: true })
         );
       }

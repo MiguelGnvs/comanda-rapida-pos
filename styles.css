@@ -104,6 +104,12 @@ button:disabled {
   gap: 6px;
 }
 
+.producto-card.producto-manual {
+  border-style: dashed;
+  border-color: #2563eb;
+  background: #eff6ff;
+}
+
 .producto-card:active {
   border-color: #16a34a;
   background: #f0fdf4;
@@ -112,6 +118,12 @@ button:disabled {
 .producto-hint {
   font-size: 0.78rem;
   color: #4b5563;
+}
+
+.producto-desc {
+  font-size: 0.8rem;
+  color: #1d4ed8;
+  font-weight: 600;
 }
 
 .producto-precio-usd {
@@ -375,6 +387,13 @@ button:disabled {
 .pedido-dia-items {
   font-size: 0.9rem;
   color: #111827;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pedido-dia-linea {
+  padding-left: 4px;
 }
 
 .pedido-dia-meta {

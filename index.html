@@ -74,6 +74,33 @@
     </aside>
   </main>
 
+  <!-- MODAL: PRODUCTO MANUAL ("OTRO") -->
+  <div id="modal-otro-producto" class="modal oculto">
+    <div class="modal-contenido">
+      <h2>Producto Manual (Otro)</h2>
+
+      <div class="campo">
+        <label for="otro-nombre">Nombre del producto</label>
+        <input type="text" id="otro-nombre" placeholder="Ej. Combo especial / Extra papa" />
+      </div>
+
+      <div class="campo">
+        <label for="otro-precio">Precio (USD)</label>
+        <input type="number" id="otro-precio" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" />
+      </div>
+
+      <div class="campo">
+        <label for="otro-descripcion">Descripción / Nota para cocina</label>
+        <input type="text" id="otro-descripcion" placeholder="Ej. Bien cocido, sin cebolla" />
+      </div>
+
+      <div class="acciones-cierre">
+        <button type="button" id="btn-confirmar-otro" class="btn-primario">Agregar al carrito</button>
+        <button type="button" id="btn-cancelar-otro" class="btn-secundario">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
   <div id="modal-pedidos" class="modal oculto">
     <div class="modal-contenido">
       <h2>Pedidos del Día</h2>
