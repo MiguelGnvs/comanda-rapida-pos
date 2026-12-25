@@ -216,13 +216,28 @@ function guardarEstado() {
 
 function parsearFechaValor(raw) {
   if (!raw) return 0;
-  const ts = Date.parse(String(raw));
+  const s = String(raw).trim();
+  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (m) {
+    const iso = `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+    return Date.parse(iso) || 0;
+  }
+  const ts = Date.parse(s);
   return Number.isNaN(ts) ? 0 : ts;
 }
 
-async function consultarFuenteTasa(url, parser) {
+function parsearNumeroVe(str) {
+  const clean = String(str || "")
+    .replace(/\s+/g, "")
+    .replace(/\./g, "")
+    .replace(",", ".");
+  const n = parseFloat(clean);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+async function consultarJsonTasa(url, parser) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 5000);
+  const timer = setTimeout(() => ctrl.abort(), 5500);
   try {
     const resp = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
     if (!resp.ok) return null;
@@ -235,37 +250,80 @@ async function consultarFuenteTasa(url, parser) {
   }
 }
 
+async function consultarHtmlBcvDirecto() {
+  const proxies = [
+    "https://api.allorigins.win/raw?url=" + encodeURIComponent("https://www.bcv.org.ve/"),
+    "https://corsproxy.io/?" + encodeURIComponent("https://www.bcv.org.ve/")
+  ];
+
+  for (const url of proxies) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 6500);
+    try {
+      const resp = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+      if (!resp.ok) continue;
+      const html = await resp.text();
+      const usdMatch = html.match(/id=["']dolar["'][\s\S]*?<strong>\s*([0-9.,]+)\s*<\/strong>/i);
+      const val = usdMatch ? parsearNumeroVe(usdMatch[1]) : null;
+      if (!val) continue;
+      const fechaMatch = html.match(/Fecha\s*Valor[:\s]*<\/span>[\s\S]*?<span[^>]*>\s*([^<]+)/i)
+        || html.match(/(\d{1,2}\s+de\s+[a-zA-Z]+\s+de\s+\d{4})/i);
+      const fechaTxt = fechaMatch ? fechaMatch[1].trim() : "BCV";
+      return {
+        fuente: "BCV Oficial",
+        valor: val,
+        fecha: fechaTxt,
+        ts: parsearFechaValor(fechaTxt) || (Date.now() + 86400000)
+      };
+    } catch {
+      // Siguiente proxy
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
 async function obtenerTasaAutomatica() {
   elEstadoConexion.textContent = "Consultando tasa BCV...";
-  const fuentes = [
-    await consultarFuenteTasa("https://bcv.today/api/v1/rate.json", (d) => {
+
+  const resultados = await Promise.all([
+    consultarJsonTasa("https://rates.dolarvzla.com/api/v1/bcv.json", (d) => {
+      const val = Number(d?.usd ?? d?.dollar ?? d?.rate ?? d?.promedio);
+      if (!val || val <= 0) return null;
+      const fecha = d?.date || d?.fecha || d?.updated_at || "";
+      return { fuente: "DolarVZLA", valor: val, fecha, ts: parsearFechaValor(fecha) };
+    }),
+    consultarJsonTasa("https://bcv.today/api/v1/rate.json", (d) => {
       const val = Number(d?.USD);
       if (!val || val <= 0) return null;
       const fecha = d?.effective_date || d?.date || d?.updated_at || "";
       return { fuente: "BCV Today", valor: val, fecha, ts: parsearFechaValor(fecha) };
     }),
-    await consultarFuenteTasa("https://ve.dolarapi.com/v1/dolares/oficial", (d) => {
+    consultarJsonTasa("https://ve.dolarapi.com/v1/dolares/oficial", (d) => {
       const val = Number(d?.promedio);
       if (!val || val <= 0) return null;
       const fecha = d?.fechaActualizacion || "";
       return { fuente: "DolarAPI", valor: val, fecha, ts: parsearFechaValor(fecha) };
     }),
-    await consultarFuenteTasa("https://cotizave.com/v2/fx/VE/rates", (d) => {
+    consultarJsonTasa("https://cotizave.com/v2/fx/VE/rates", (d) => {
       const lista = Array.isArray(d?.rates) ? d.rates : [];
       const bcv = lista.find((r) => r?.id === "ve-bcv") || lista[0];
       const val = Number(bcv?.mid);
       if (!val || val <= 0) return null;
       const fecha = bcv?.effective_date || bcv?.updated_at || "";
       return { fuente: "Cotizave", valor: val, fecha, ts: parsearFechaValor(fecha) };
-    })
-  ].filter(Boolean);
+    }),
+    consultarHtmlBcvDirecto()
+  ]);
+
+  const fuentes = resultados.filter(Boolean);
 
   if (fuentes.length > 0) {
-    // Prioriza la tasa con fecha valor más reciente (ej. la publicada en la tarde para el día siguiente)
     fuentes.sort((a, b) => (b.ts - a.ts) || (b.valor - a.valor));
     const mejor = fuentes[0];
     estado.tasa = Number(mejor.valor.toFixed(2));
-    estado.tasaFecha = String(mejor.fecha || "").slice(0, 10);
+    estado.tasaFecha = String(mejor.fecha || "").slice(0, 24);
     elInputTasa.value = estado.tasa;
     const fechaTxt = estado.tasaFecha ? ` (${estado.tasaFecha})` : "";
     elEstadoConexion.textContent = `Tasa ${mejor.fuente}${fechaTxt}: Bs. ${estado.tasa.toFixed(2)}`;
@@ -1553,7 +1611,7 @@ function buildOrderEscPosPackets(orden = {}) {
   const pushLinePacket = (texto = "", opts = {}) => {
     const {
       bold = false,
-      doubleSize = false,
+      sizeMode = 0x00, // 0x00 normal, 0x01 doble alto (intermedio), 0x11 doble ancho+alto
       align = 0
     } = opts;
 
@@ -1562,7 +1620,7 @@ function buildOrderEscPosPackets(orden = {}) {
       ESC, 0x61, align,
       GS, 0x4c, 0x00, 0x00,
       ESC, 0x45, bold ? 1 : 0,
-      GS, 0x21, doubleSize ? 0x11 : 0x00
+      GS, 0x21, sizeMode
     ];
 
     const txtBytes = encodeAsciiEscPos(texto);
@@ -1577,7 +1635,7 @@ function buildOrderEscPosPackets(orden = {}) {
 
   pushPacket([ESC, 0x40, LF]);
   pushLinePacket("====================", { align: 1, bold: true });
-  pushLinePacket(`COMANDA #${orden.numero ?? ""}`, { align: 1, bold: true, doubleSize: true });
+  pushLinePacket(`COMANDA #${orden.numero ?? ""}`, { align: 1, bold: true, sizeMode: 0x11 });
   pushLinePacket(etiquetaServicio(tipoSrv), { align: 1, bold: true });
   pushLinePacket("====================", { align: 1, bold: true });
   pushLinePacket("");
@@ -1604,8 +1662,8 @@ function buildOrderEscPosPackets(orden = {}) {
       const nombre = item.nombre ?? item.name ?? "Producto";
       const tag = tipoSrv !== "mixto" ? "" : item.servicio === "llevar" ? " [LLEVAR]" : " [AQUI]";
       pushLinePacket(`ITEM ${idx + 1}:${tag}`, { bold: false });
-      envolverLineas(`${qty}x ${nombre}`, 16).forEach((l) =>
-        pushLinePacket(l, { bold: true, doubleSize: true })
+      envolverLineas(`${qty}x ${nombre}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+        pushLinePacket(l, { bold: true, sizeMode: 0x01 })
       );
       if (item.variante) {
         envolverLineas(`TIPO: ${item.variante}`, ANCHO_TICKET_SEGURO).forEach((l) =>
