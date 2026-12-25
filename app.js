@@ -88,6 +88,7 @@ const ANCHO_TICKET = 32;
 let estado = {
   tasa: Number(localStorage.getItem("pos_tasa")) || 45.0,
   tasaFecha: localStorage.getItem("pos_tasa_fecha") || "",
+  tasaModo: localStorage.getItem("pos_tasa_modo") === "manual" ? "manual" : "auto",
   carrito: [],
   servicioModo: "aqui", // "aqui" | "llevar" | "mixto"
   alternadorMixto: "aqui",
@@ -210,6 +211,7 @@ function formatoBs(montoUsd) {
 function guardarEstado() {
   localStorage.setItem("pos_tasa", String(estado.tasa));
   localStorage.setItem("pos_tasa_fecha", String(estado.tasaFecha || ""));
+  localStorage.setItem("pos_tasa_modo", estado.tasaModo === "manual" ? "manual" : "auto");
   localStorage.setItem("pos_ventas", JSON.stringify(estado.ventas));
   localStorage.setItem("pos_correlativo", String(estado.correlativo));
 }
@@ -324,6 +326,7 @@ async function obtenerTasaAutomatica() {
     const mejor = fuentes[0];
     estado.tasa = Number(mejor.valor.toFixed(2));
     estado.tasaFecha = String(mejor.fecha || "").slice(0, 24);
+    estado.tasaModo = "auto";
     elInputTasa.value = estado.tasa;
     const fechaTxt = estado.tasaFecha ? ` (${estado.tasaFecha})` : "";
     elEstadoConexion.textContent = `Tasa ${mejor.fuente}${fechaTxt}: Bs. ${estado.tasa.toFixed(2)}`;
@@ -887,7 +890,8 @@ elInputTasa.addEventListener("change", () => {
   if (!isNaN(nuevaTasa) && nuevaTasa > 0) {
     estado.tasa = nuevaTasa;
     estado.tasaFecha = "";
-    elEstadoConexion.textContent = `Tasa manual: Bs. ${estado.tasa.toFixed(2)}`;
+    estado.tasaModo = "manual";
+    elEstadoConexion.textContent = `Tasa manual (fija): Bs. ${estado.tasa.toFixed(2)}`;
     guardarEstado();
     sincronizarPagoUnicoSiAplica();
     renderTodo();
@@ -1546,7 +1550,11 @@ document.getElementById("btn-nuevo-dia").addEventListener("click", () => {
 });
 
 renderTodo();
-obtenerTasaAutomatica();
+if (estado.tasaModo === "manual") {
+  elEstadoConexion.textContent = `Tasa manual (fija): Bs. ${estado.tasa.toFixed(2)}`;
+} else {
+  obtenerTasaAutomatica();
+}
 
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
   window.addEventListener("load", () => {
