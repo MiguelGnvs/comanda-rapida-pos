@@ -83,6 +83,7 @@ const METODOS_PAGO = [
 ];
 
 const CLAVE_CIERRE = "1973";
+const CLAVE_ELIMINAR = "1106";
 const ANCHO_TICKET = 32;
 
 let estado = {
@@ -909,7 +910,7 @@ document.getElementById("btn-limpiar-carrito").addEventListener("click", () => {
 document.getElementById("btn-registrar-pedido").addEventListener("click", registrarPedido);
 
 // =========================================================
-// VENTANA / MODAL: PEDIDOS DEL DIA + EDICION
+// VENTANA / MODAL: PEDIDOS DEL DIA + EDICION + ELIMINAR
 // =========================================================
 const modalPedidos = document.getElementById("modal-pedidos");
 const listaPedidosDia = document.getElementById("lista-pedidos-dia");
@@ -951,6 +952,34 @@ function abrirEditorPedido(idx) {
   poblarSelectProductosEdicion();
   renderEditorItems();
   modalEditar.classList.remove("oculto");
+}
+
+function eliminarPedido(idx) {
+  const orden = estado.ventas[idx];
+  if (!orden) return;
+
+  const clave = prompt(`Ingresa la clave para eliminar la comanda #${orden.numero}:`);
+  if (clave === null) return;
+  if (clave.trim() !== CLAVE_ELIMINAR) {
+    alert("Clave incorrecta. No se eliminó la comanda.");
+    return;
+  }
+
+  estado.ventas.splice(idx, 1);
+  // Nota: NO se modifica estado.correlativo para mantener el salto de número
+  guardarEstado();
+
+  if (ultimaOrdenRegistrada && ultimaOrdenRegistrada.numero === orden.numero) {
+    ultimaOrdenRegistrada = null;
+    elBtnImprimirUltimo.disabled = true;
+    elComandaPreview.textContent = "";
+  }
+
+  pintarPedidosDelDia();
+  if (!reporteCierre.classList.contains("oculto")) {
+    pintarResumenCierre();
+  }
+  alert(`Comanda #${orden.numero} eliminada. El monto fue descontado del total del día.`);
 }
 
 function renderEditorItems() {
@@ -1186,6 +1215,7 @@ function pintarPedidosDelDia() {
       <div class="pedido-dia-acciones">
         <button type="button" class="btn-secundario btn-sm" data-act="editar">Editar</button>
         <button type="button" class="btn-secundario btn-sm" data-act="imprimir">Imprimir comanda</button>
+        <button type="button" class="btn-peligro btn-sm" data-act="eliminar">Eliminar</button>
       </div>
     `;
 
@@ -1194,6 +1224,9 @@ function pintarPedidosDelDia() {
     });
     card.querySelector('[data-act="imprimir"]').addEventListener("click", () => {
       printKitchenOrderBT(orden);
+    });
+    card.querySelector('[data-act="eliminar"]').addEventListener("click", () => {
+      eliminarPedido(idx);
     });
 
     listaPedidosDia.appendChild(card);
