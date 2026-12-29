@@ -79,24 +79,28 @@
     <div class="modal-contenido">
       <h2>Producto Manual (Otro)</h2>
 
-      <div class="campo">
-        <label for="otro-nombre">Nombre del producto</label>
-        <input type="text" id="otro-nombre" />
+      <div class="modal-cuerpo-scroll">
+        <div class="campo">
+          <label for="otro-nombre">Nombre del producto</label>
+          <input type="text" id="otro-nombre" />
+        </div>
+
+        <div class="campo">
+          <label for="otro-precio">Precio (USD)</label>
+          <input type="number" id="otro-precio" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" />
+        </div>
+
+        <div class="campo">
+          <label for="otro-descripcion">Descripción</label>
+          <input type="text" id="otro-descripcion" />
+        </div>
       </div>
 
-      <div class="campo">
-        <label for="otro-precio">Precio (USD)</label>
-        <input type="number" id="otro-precio" inputmode="decimal" step="0.01" min="0.01" placeholder="0.00" />
-      </div>
-
-      <div class="campo">
-        <label for="otro-descripcion">Descripción</label>
-        <input type="text" id="otro-descripcion" />
-      </div>
-
-      <div class="acciones-cierre">
-        <button type="button" id="btn-confirmar-otro" class="btn-primario">Agregar al carrito</button>
-        <button type="button" id="btn-cancelar-otro" class="btn-secundario">Cancelar</button>
+      <div class="modal-pie-fijo">
+        <div class="acciones-cierre">
+          <button type="button" id="btn-confirmar-otro" class="btn-primario">Agregar al carrito</button>
+          <button type="button" id="btn-cancelar-otro" class="btn-secundario">Cancelar</button>
+        </div>
       </div>
     </div>
   </div>
@@ -113,34 +117,38 @@
     <div class="modal-contenido">
       <h2>Editar Comanda <span id="editar-titulo-numero"></span></h2>
 
-      <div class="campo">
-        <label for="editar-cliente">Cliente / Nota</label>
-        <input type="text" id="editar-cliente" />
-      </div>
-
-      <div class="campo">
-        <label for="editar-agregar-producto">Añadir producto</label>
-        <div class="editar-agregar-fila">
-          <select id="editar-agregar-producto"></select>
-          <button type="button" id="btn-editar-agregar-item" class="btn-secundario btn-sm">+ Añadir</button>
+      <div class="modal-cuerpo-scroll">
+        <div class="campo">
+          <label for="editar-cliente">Cliente / Nota</label>
+          <input type="text" id="editar-cliente" />
         </div>
-      </div>
 
-      <div id="editar-lista-items" class="editar-items-lista"></div>
-
-      <div class="campo">
-        <div class="pagos-header">
-          <label>Formas de Pago de la Comanda</label>
-          <button type="button" id="btn-editar-agregar-pago" class="btn-secundario btn-sm">+ Agregar pago</button>
+        <div class="campo">
+          <label for="editar-agregar-producto">Añadir producto</label>
+          <div class="editar-agregar-fila">
+            <select id="editar-agregar-producto"></select>
+            <button type="button" id="btn-editar-agregar-item" class="btn-secundario btn-sm">+ Añadir</button>
+          </div>
         </div>
-        <div id="editar-lista-pagos" class="pagos-lista"></div>
+
+        <div id="editar-lista-items" class="editar-items-lista"></div>
+
+        <div class="campo">
+          <div class="pagos-header">
+            <label>Formas de Pago de la Comanda</label>
+            <button type="button" id="btn-editar-agregar-pago" class="btn-secundario btn-sm">+ Agregar pago</button>
+          </div>
+          <div id="editar-lista-pagos" class="pagos-lista"></div>
+        </div>
+
+        <div id="editar-resumen" class="editar-resumen"></div>
       </div>
 
-      <div id="editar-resumen" class="editar-resumen"></div>
-
-      <div class="acciones-cierre">
-        <button type="button" id="btn-guardar-edicion" class="btn-primario">Guardar cambios</button>
-        <button type="button" id="btn-cancelar-edicion" class="btn-secundario">Cancelar</button>
+      <div class="modal-pie-fijo">
+        <div class="acciones-cierre">
+          <button type="button" id="btn-guardar-edicion" class="btn-primario">Guardar cambios</button>
+          <button type="button" id="btn-cancelar-edicion" class="btn-secundario">Cancelar</button>
+        </div>
       </div>
     </div>
   </div>
@@ -148,17 +156,19 @@
   <div id="modal-cierre" class="modal oculto">
     <div class="modal-contenido">
       <h2>Cierre del Día</h2>
-      <div id="paso-pin">
-        <p>Ingresa la clave de cierre:</p>
-        <input type="password" id="input-pin" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Clave" />
-        <button id="btn-validar-pin" type="button" class="btn-primario">Desbloquear Cierre</button>
-      </div>
+      <div class="modal-cuerpo-scroll">
+        <div id="paso-pin">
+          <p>Ingresa la clave de cierre:</p>
+          <input type="password" id="input-pin" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="Clave" />
+          <button id="btn-validar-pin" type="button" class="btn-primario">Desbloquear Cierre</button>
+        </div>
 
-      <div id="reporte-cierre" class="oculto">
-        <div id="resumen-metodos"></div>
-        <div class="acciones-cierre">
-          <button id="btn-descargar-pdf" type="button" class="btn-primario">Descargar Cierre (PDF)</button>
-          <button id="btn-nuevo-dia" type="button" class="btn-peligro">Iniciar Nuevo Día</button>
+        <div id="reporte-cierre" class="oculto">
+          <div id="resumen-metodos"></div>
+          <div class="acciones-cierre">
+            <button id="btn-descargar-pdf" type="button" class="btn-primario">Descargar Cierre (PDF)</button>
+            <button id="btn-nuevo-dia" type="button" class="btn-peligro">Iniciar Nuevo Día</button>
+          </div>
         </div>
       </div>
 

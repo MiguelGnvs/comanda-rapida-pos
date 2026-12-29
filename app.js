@@ -122,6 +122,11 @@ const otroNombre = document.getElementById("otro-nombre");
 const otroPrecio = document.getElementById("otro-precio");
 const otroDescripcion = document.getElementById("otro-descripcion");
 
+function sincronizarScrollBodyModales() {
+  const hayAbierto = Boolean(document.querySelector(".modal:not(.oculto)"));
+  document.body.classList.toggle("modal-abierto", hayAbierto);
+}
+
 function etiquetaServicio(tipo) {
   if (tipo === "llevar") return "PARA LLEVAR";
   if (tipo === "mixto") return "MIXTO";
@@ -444,12 +449,14 @@ function abrirModalOtro(desdeEdicion = false) {
   otroPrecio.value = "";
   otroDescripcion.value = "";
   modalOtro.classList.remove("oculto");
+  sincronizarScrollBodyModales();
   otroNombre.focus();
 }
 
 document.getElementById("btn-cancelar-otro").addEventListener("click", () => {
   modalOtro.classList.add("oculto");
   destinoEdicionOtro = false;
+  sincronizarScrollBodyModales();
 });
 
 document.getElementById("btn-confirmar-otro").addEventListener("click", () => {
@@ -493,6 +500,7 @@ document.getElementById("btn-confirmar-otro").addEventListener("click", () => {
 
   modalOtro.classList.add("oculto");
   destinoEdicionOtro = false;
+  sincronizarScrollBodyModales();
 });
 
 function siguienteServicioParaNuevoItem() {
@@ -936,6 +944,7 @@ const modalPedidos = document.getElementById("modal-pedidos");
 const listaPedidosDia = document.getElementById("lista-pedidos-dia");
 
 const modalEditar = document.getElementById("modal-editar-pedido");
+const editarCuerpoScroll = modalEditar.querySelector(".modal-cuerpo-scroll");
 const editarTituloNumero = document.getElementById("editar-titulo-numero");
 const editarCliente = document.getElementById("editar-cliente");
 const editarSelectProducto = document.getElementById("editar-agregar-producto");
@@ -996,6 +1005,8 @@ function abrirEditorPedido(idx) {
   renderEditorPagos();
   actualizarResumenEdicion();
   modalEditar.classList.remove("oculto");
+  if (editarCuerpoScroll) editarCuerpoScroll.scrollTop = 0;
+  sincronizarScrollBodyModales();
 }
 
 function renderEditorPagos() {
@@ -1321,6 +1332,7 @@ document.getElementById("btn-guardar-edicion").addEventListener("click", () => {
   modalEditar.classList.add("oculto");
   indiceEditando = null;
   borradorEdicion = null;
+  sincronizarScrollBodyModales();
   pintarPedidosDelDia();
   if (!reporteCierre.classList.contains("oculto")) {
     pintarResumenCierre();
@@ -1331,6 +1343,7 @@ document.getElementById("btn-cancelar-edicion").addEventListener("click", () => 
   modalEditar.classList.add("oculto");
   indiceEditando = null;
   borradorEdicion = null;
+  sincronizarScrollBodyModales();
 });
 
 function pintarPedidosDelDia() {
@@ -1389,10 +1402,12 @@ function pintarPedidosDelDia() {
 document.getElementById("btn-abrir-pedidos").addEventListener("click", () => {
   pintarPedidosDelDia();
   modalPedidos.classList.remove("oculto");
+  sincronizarScrollBodyModales();
 });
 
 document.getElementById("btn-cerrar-pedidos").addEventListener("click", () => {
   modalPedidos.classList.add("oculto");
+  sincronizarScrollBodyModales();
 });
 
 // =========================================================
@@ -1414,10 +1429,12 @@ document.getElementById("btn-abrir-cierre").addEventListener("click", () => {
   pasoPin.classList.remove("oculto");
   reporteCierre.classList.add("oculto");
   modalCierre.classList.remove("oculto");
+  sincronizarScrollBodyModales();
 });
 
 document.getElementById("btn-cerrar-modal").addEventListener("click", () => {
   modalCierre.classList.add("oculto");
+  sincronizarScrollBodyModales();
 });
 
 document.getElementById("btn-validar-pin").addEventListener("click", () => {
