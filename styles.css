@@ -86,12 +86,34 @@ body.modal-abierto {
 
 .producto-card:hover {
   border-color: #2563eb;
-  background: #eff6ff;
+  filter: brightness(0.97);
+}
+
+/* Colores muy claros por categoría */
+.cat-perro {
+  background: #fffbeb;
+  border-color: #fde68a;
+}
+
+.cat-jumbo {
+  background: #fff7ed;
+  border-color: #fed7aa;
+}
+
+.cat-hamburguesa {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.cat-bebida {
+  background: #f0f9ff;
+  border-color: #bae6fd;
 }
 
 .producto-manual {
   border-style: dashed;
-  background: #fefce8;
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
 .producto-hint,

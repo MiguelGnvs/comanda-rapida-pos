@@ -51,6 +51,15 @@ function esHamburguesa(id) {
   return id === 7 || id === 8 || id === 9;
 }
 
+function obtenerClaseCategoria(prod) {
+  if (prod.esManual) return "producto-manual";
+  if (prod.id === 1 || prod.id === 2) return "cat-perro";
+  if (prod.id >= 3 && prod.id <= 6) return "cat-jumbo";
+  if (prod.id >= 7 && prod.id <= 9) return "cat-hamburguesa";
+  if (prod.id === 10 || prod.id === 11) return "cat-bebida";
+  return "";
+}
+
 function obtenerExtrasDisponibles(id) {
   if (esPerroCaliente(id)) return EXTRAS_PERRO;
   if (esHamburguesa(id)) return EXTRAS_HAMBURGUESA;
@@ -84,7 +93,6 @@ const METODOS_PAGO = [
 
 const CLAVE_CIERRE = "1973";
 const CLAVE_ELIMINAR = "1106";
-const ANCHO_TICKET = 32;
 
 let estado = {
   tasa: Number(localStorage.getItem("pos_tasa")) || 45.0,
@@ -414,7 +422,8 @@ function renderMenu() {
   MENU_INICIAL.forEach((prod) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = "producto-card" + (prod.esManual ? " producto-manual" : "");
+    const catClass = obtenerClaseCategoria(prod);
+    btn.className = `producto-card ${catClass}`.trim();
     const opts = obtenerOpcionesVariante(prod.id);
     const hintExtras = obtenerExtrasDisponibles(prod.id).length > 0 ? "Extras/sin salsas" : "";
     const hint = prod.esManual
@@ -1419,6 +1428,8 @@ const pasoPin = document.getElementById("paso-pin");
 const reporteCierre = document.getElementById("reporte-cierre");
 const resumenMetodos = document.getElementById("resumen-metodos");
 const inputPin = document.getElementById("input-pin");
+const btnDescargarPdf = document.getElementById("btn-descargar-pdf");
+const btnNuevoDia = document.getElementById("btn-nuevo-dia");
 
 if (inputPin) {
   inputPin.inputMode = "numeric";
@@ -1430,8 +1441,14 @@ function bloquearCierre() {
   inputPin.value = "";
   resumenMetodos.innerHTML = "";
   pasoPin.classList.remove("oculto");
+  pasoPin.style.display = "block";
   reporteCierre.classList.add("oculto");
+  reporteCierre.style.display = "none";
+  if (btnDescargarPdf) btnDescargarPdf.disabled = true;
+  if (btnNuevoDia) btnNuevoDia.disabled = true;
 }
+
+bloquearCierre();
 
 document.getElementById("btn-abrir-cierre").addEventListener("click", () => {
   bloquearCierre();
@@ -1449,14 +1466,17 @@ document.getElementById("btn-cerrar-modal").addEventListener("click", () => {
 document.getElementById("btn-validar-pin").addEventListener("click", () => {
   const pinIngresado = inputPin.value.trim();
   if (pinIngresado !== CLAVE_CIERRE) {
-    cierreDesbloqueado = false;
-    reporteCierre.classList.add("oculto");
+    bloquearCierre();
     alert("Clave incorrecta.");
     return;
   }
   cierreDesbloqueado = true;
   pasoPin.classList.add("oculto");
+  pasoPin.style.display = "none";
   reporteCierre.classList.remove("oculto");
+  reporteCierre.style.display = "block";
+  if (btnDescargarPdf) btnDescargarPdf.disabled = false;
+  if (btnNuevoDia) btnNuevoDia.disabled = false;
   pintarResumenCierre();
 });
 
@@ -1764,9 +1784,9 @@ function generarPdfCierre() {
   }
 }
 
-document.getElementById("btn-descargar-pdf").addEventListener("click", generarPdfCierre);
+btnDescargarPdf.addEventListener("click", generarPdfCierre);
 
-document.getElementById("btn-nuevo-dia").addEventListener("click", () => {
+btnNuevoDia.addEventListener("click", () => {
   if (!cierreDesbloqueado) {
     alert("Debes ingresar la clave de cierre.");
     return;
