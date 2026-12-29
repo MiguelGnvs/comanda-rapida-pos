@@ -100,6 +100,11 @@ body.modal-abierto {
   border-color: #fed7aa;
 }
 
+.cat-jumbo-especial {
+  background: #faf5ff;
+  border-color: #e9d5ff;
+}
+
 .cat-hamburguesa {
   background: #f0fdf4;
   border-color: #bbf7d0;
@@ -451,10 +456,61 @@ button {
 }
 
 .pedido-dia-card {
+  position: relative;
   border: 1px solid #cbd5e1;
   border-radius: 8px;
   padding: 10px;
+  padding-right: 44px;
   background: #f8fafc;
+  transition: background-color 0.2s ease, opacity 0.2s ease;
+}
+
+.pedido-dia-card.despachado {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+  opacity: 0.78;
+}
+
+.pedido-dia-card.despachado .pedido-dia-items,
+.pedido-dia-card.despachado .pedido-dia-meta {
+  opacity: 0.75;
+}
+
+.btn-tilde-despacho {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1.5px solid #94a3b8;
+  background: #fff;
+  color: #64748b;
+  font-size: 0.95rem;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pedido-dia-card.despachado .btn-tilde-despacho {
+  background: #16a34a;
+  border-color: #15803d;
+  color: #fff;
+}
+
+.badge-despachado {
+  position: absolute;
+  right: 8px;
+  bottom: 10px;
+  background: #166534;
+  color: #dcfce7;
+  font-size: 0.72rem;
+  font-weight: bold;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 6px;
 }
 
 .pedido-dia-header {
@@ -477,6 +533,7 @@ button {
 
 .pedido-dia-acciones {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }

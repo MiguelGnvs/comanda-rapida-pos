@@ -54,7 +54,8 @@ function esHamburguesa(id) {
 function obtenerClaseCategoria(prod) {
   if (prod.esManual) return "producto-manual";
   if (prod.id === 1 || prod.id === 2) return "cat-perro";
-  if (prod.id >= 3 && prod.id <= 6) return "cat-jumbo";
+  if (prod.id === 3 || prod.id === 4) return "cat-jumbo";
+  if (prod.id === 5 || prod.id === 6) return "cat-jumbo-especial";
   if (prod.id >= 7 && prod.id <= 9) return "cat-hamburguesa";
   if (prod.id === 10 || prod.id === 11) return "cat-bebida";
   return "";
@@ -893,6 +894,7 @@ function registrarPedido() {
     tasa: estado.tasa,
     totalUsd: Number(totalUsd.toFixed(2)),
     totalBs: Number(totalBs.toFixed(2)),
+    despachado: false,
     items: itemsClonados
   };
 
@@ -1141,6 +1143,31 @@ function eliminarPedido(idx) {
   alert(`Comanda #${orden.numero} eliminada. El monto fue descontado del total del día.`);
 }
 
+function alternarDespachoPedido(idx) {
+  const orden = estado.ventas[idx];
+  if (!orden) return;
+
+  if (!orden.despachado) {
+    const confirma = confirm(
+      `Comanda #${orden.numero}: ¿El pedido está despachado completo?\n\nAceptar = Sí  |  Cancelar = No`
+    );
+    if (confirma) {
+      orden.despachado = true;
+      guardarEstado();
+      pintarPedidosDelDia();
+    }
+  } else {
+    const sigueDespachado = confirm(
+      `Comanda #${orden.numero} está marcada como DESPACHADA.\n\n¿Sigue despachada completa?\n• Aceptar (Sí): se queda como despachada.\n• Cancelar (No): vuelve a estado normal.`
+    );
+    if (!sigueDespachado) {
+      orden.despachado = false;
+      guardarEstado();
+      pintarPedidosDelDia();
+    }
+  }
+}
+
 function renderEditorItems() {
   if (!borradorEdicion) return;
   editarListaItems.innerHTML = "";
@@ -1364,8 +1391,9 @@ function pintarPedidosDelDia() {
 
   listaPedidosDia.innerHTML = "";
   estado.ventas.forEach((orden, idx) => {
+    const despachado = Boolean(orden.despachado);
     const card = document.createElement("div");
-    card.className = "pedido-dia-card";
+    card.className = `pedido-dia-card${despachado ? " despachado" : ""}`;
 
     const tipoSrv = orden.tipoServicio || resolverTipoServicioItems(orden.items);
     const itemsLineasHtml = (orden.items || [])
@@ -1380,6 +1408,13 @@ function pintarPedidosDelDia() {
       .join(" | ");
 
     card.innerHTML = `
+      <button
+        type="button"
+        class="btn-tilde-despacho"
+        data-act="despachar"
+        title="${despachado ? "Despachado (tocar para cambiar)" : "Marcar como despachado"}"
+        aria-label="Marcar despacho comanda #${orden.numero}"
+      >✓</button>
       <div class="pedido-dia-header">
         <strong>#${orden.numero}</strong> — <span class="chip-servicio ${tipoSrv}">${etiquetaServicio(tipoSrv)}</span> — ${orden.hora || ""} — <span>${orden.cliente || "Sin especificar"}</span>
       </div>
@@ -1393,8 +1428,12 @@ function pintarPedidosDelDia() {
         <button type="button" class="btn-secundario btn-sm" data-act="imprimir">Imprimir comanda</button>
         <button type="button" class="btn-peligro btn-sm" data-act="eliminar">Eliminar</button>
       </div>
+      ${despachado ? `<span class="badge-despachado">DESPACHADO</span>` : ""}
     `;
 
+    card.querySelector('[data-act="despachar"]').addEventListener("click", () => {
+      alternarDespachoPedido(idx);
+    });
     card.querySelector('[data-act="editar"]').addEventListener("click", () => {
       abrirEditorPedido(idx);
     });
