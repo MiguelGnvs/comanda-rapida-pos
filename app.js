@@ -1,9 +1,9 @@
 const MENU_INICIAL = [
-  { id: 1, nombre: "Perro caliente normal", precioUsd: 2.0 },
+  { id: 1, nombre: "Perro caliente sin queso", precioUsd: 2.0 },
   { id: 2, nombre: "Perro caliente con queso", precioUsd: 2.5 },
-  { id: 3, nombre: "Perro caliente Jumbo", precioUsd: 3.5 },
+  { id: 3, nombre: "Perro caliente Jumbo sin queso", precioUsd: 3.5 },
   { id: 4, nombre: "Perro caliente Jumbo con queso", precioUsd: 4.5 },
-  { id: 5, nombre: "Perro caliente Jumbo especial", precioUsd: 5.0 },
+  { id: 5, nombre: "Perro caliente Jumbo especial sin queso", precioUsd: 5.0 },
   { id: 6, nombre: "Perro caliente Jumbo especial con queso", precioUsd: 6.0 },
   { id: 7, nombre: "Hamburguesa clásica", precioUsd: 6.5 },
   { id: 8, nombre: "Hamburguesa especial", precioUsd: 7.5 },
@@ -364,12 +364,16 @@ function asegurarPagoInicial() {
   }
 }
 
-function pagoAUsd(pago) {
+function pagoAUsdConTasa(pago, tasaRef = estado.tasa) {
   const monto = Number(pago.monto) || 0;
   if (pago.moneda === "BS") {
-    return estado.tasa > 0 ? monto / estado.tasa : 0;
+    return tasaRef > 0 ? monto / tasaRef : 0;
   }
   return monto;
+}
+
+function pagoAUsd(pago) {
+  return pagoAUsdConTasa(pago, estado.tasa);
 }
 
 function calcularBalancePagos() {
@@ -476,6 +480,8 @@ document.getElementById("btn-confirmar-otro").addEventListener("click", () => {
     const srvDef = resolverTipoServicioItems(borradorEdicion.items) === "llevar" ? "llevar" : "aqui";
     borradorEdicion.items.push({ ...itemManual, servicio: srvDef });
     renderEditorItems();
+    renderEditorPagos();
+    actualizarResumenEdicion();
   } else {
     const servicioItem = siguienteServicioParaNuevoItem();
     estado.carrito.push({ ...itemManual, servicio: servicioItem });
@@ -658,73 +664,87 @@ function renderCarrito() {
   actualizarBotonesServicio();
 }
 
+function construirFilaPagoUI(pago, tasaRef, onChangeCallback, onRemoveCallback, puedeQuitar) {
+  const fila = document.createElement("div");
+  fila.className = "pago-fila";
+
+  const selectMetodo = document.createElement("select");
+  METODOS_PAGO.forEach((m) => {
+    const opt = document.createElement("option");
+    opt.value = m;
+    opt.textContent = m;
+    if (m === pago.metodo) opt.selected = true;
+    selectMetodo.appendChild(opt);
+  });
+  selectMetodo.addEventListener("change", (e) => {
+    pago.metodo = e.target.value;
+    onChangeCallback("metodo");
+  });
+
+  const selectMoneda = document.createElement("select");
+  ["USD", "BS"].forEach((mon) => {
+    const opt = document.createElement("option");
+    opt.value = mon;
+    opt.textContent = mon === "USD" ? "$" : "Bs.";
+    if (mon === pago.moneda) opt.selected = true;
+    selectMoneda.appendChild(opt);
+  });
+  selectMoneda.addEventListener("change", (e) => {
+    const nuevaMoneda = e.target.value;
+    const montoActual = Number(pago.monto) || 0;
+    if (pago.moneda === "USD" && nuevaMoneda === "BS") {
+      pago.monto = Number((montoActual * tasaRef).toFixed(2));
+    } else if (pago.moneda === "BS" && nuevaMoneda === "USD") {
+      pago.monto = tasaRef > 0 ? Number((montoActual / tasaRef).toFixed(2)) : 0;
+    }
+    pago.moneda = nuevaMoneda;
+    onChangeCallback("moneda");
+  });
+
+  const inputMonto = document.createElement("input");
+  inputMonto.type = "number";
+  inputMonto.inputMode = "decimal";
+  inputMonto.step = "0.01";
+  inputMonto.min = "0";
+  inputMonto.value = pago.monto;
+  inputMonto.placeholder = "Monto";
+  inputMonto.addEventListener("input", (e) => {
+    pago.monto = parseFloat(e.target.value) || 0;
+    pago.editadoManual = true;
+    onChangeCallback("monto");
+  });
+
+  const btnQuitar = document.createElement("button");
+  btnQuitar.type = "button";
+  btnQuitar.className = "btn-quitar-pago";
+  btnQuitar.textContent = "✕";
+  btnQuitar.title = "Quitar forma de pago";
+  btnQuitar.disabled = !puedeQuitar;
+  btnQuitar.addEventListener("click", onRemoveCallback);
+
+  fila.append(selectMetodo, selectMoneda, inputMonto, btnQuitar);
+  return fila;
+}
+
 function renderPagos() {
   asegurarPagoInicial();
   elListaPagos.innerHTML = "";
 
   estado.pagos.forEach((pago, idx) => {
-    const fila = document.createElement("div");
-    fila.className = "pago-fila";
-
-    const selectMetodo = document.createElement("select");
-    METODOS_PAGO.forEach((m) => {
-      const opt = document.createElement("option");
-      opt.value = m;
-      opt.textContent = m;
-      if (m === pago.metodo) opt.selected = true;
-      selectMetodo.appendChild(opt);
-    });
-    selectMetodo.addEventListener("change", (e) => {
-      pago.metodo = e.target.value;
-      actualizarResumenPagos();
-    });
-
-    const selectMoneda = document.createElement("select");
-    ["USD", "BS"].forEach((mon) => {
-      const opt = document.createElement("option");
-      opt.value = mon;
-      opt.textContent = mon === "USD" ? "$" : "Bs.";
-      if (mon === pago.moneda) opt.selected = true;
-      selectMoneda.appendChild(opt);
-    });
-    selectMoneda.addEventListener("change", (e) => {
-      const nuevaMoneda = e.target.value;
-      const montoActual = Number(pago.monto) || 0;
-      if (pago.moneda === "USD" && nuevaMoneda === "BS") {
-        pago.monto = Number((montoActual * estado.tasa).toFixed(2));
-      } else if (pago.moneda === "BS" && nuevaMoneda === "USD") {
-        pago.monto = estado.tasa > 0 ? Number((montoActual / estado.tasa).toFixed(2)) : 0;
-      }
-      pago.moneda = nuevaMoneda;
-      renderPagos();
-    });
-
-    const inputMonto = document.createElement("input");
-    inputMonto.type = "number";
-    inputMonto.inputMode = "decimal";
-    inputMonto.step = "0.01";
-    inputMonto.min = "0";
-    inputMonto.value = pago.monto;
-    inputMonto.placeholder = "Monto";
-    inputMonto.addEventListener("input", (e) => {
-      pago.monto = parseFloat(e.target.value) || 0;
-      pago.editadoManual = true;
-      actualizarResumenPagos();
-    });
-
-    const btnQuitar = document.createElement("button");
-    btnQuitar.type = "button";
-    btnQuitar.className = "btn-quitar-pago";
-    btnQuitar.textContent = "✕";
-    btnQuitar.title = "Quitar forma de pago";
-    btnQuitar.disabled = estado.pagos.length === 1;
-    btnQuitar.addEventListener("click", () => {
-      estado.pagos.splice(idx, 1);
-      sincronizarPagoUnicoSiAplica();
-      renderPagos();
-    });
-
-    fila.append(selectMetodo, selectMoneda, inputMonto, btnQuitar);
+    const fila = construirFilaPagoUI(
+      pago,
+      estado.tasa,
+      (tipo) => {
+        if (tipo === "moneda") renderPagos();
+        else actualizarResumenPagos();
+      },
+      () => {
+        estado.pagos.splice(idx, 1);
+        sincronizarPagoUnicoSiAplica();
+        renderPagos();
+      },
+      estado.pagos.length > 1
+    );
     elListaPagos.appendChild(fila);
   });
 
@@ -920,6 +940,7 @@ const editarTituloNumero = document.getElementById("editar-titulo-numero");
 const editarCliente = document.getElementById("editar-cliente");
 const editarSelectProducto = document.getElementById("editar-agregar-producto");
 const editarListaItems = document.getElementById("editar-lista-items");
+const editarListaPagos = document.getElementById("editar-lista-pagos");
 const editarResumen = document.getElementById("editar-resumen");
 
 function poblarSelectProductosEdicion() {
@@ -936,7 +957,27 @@ function abrirEditorPedido(idx) {
   const orden = estado.ventas[idx];
   if (!orden) return;
   indiceEditando = idx;
+  const tasaRef = Number(orden.tasa) > 0 ? Number(orden.tasa) : estado.tasa;
+  const pagosBase = Array.isArray(orden.pagos) && orden.pagos.length > 0
+    ? orden.pagos.map((p, k) => ({
+        id: Date.now() + k,
+        metodo: p.metodo || METODOS_PAGO[0],
+        moneda: p.moneda === "BS" ? "BS" : "USD",
+        monto: p.moneda === "BS"
+          ? Number((p.montoOriginal ?? p.bs ?? 0).toFixed(2))
+          : Number((p.usd ?? p.montoOriginal ?? 0).toFixed(2)),
+        editadoManual: true
+      }))
+    : [{
+        id: Date.now(),
+        metodo: orden.metodoPago || METODOS_PAGO[0],
+        moneda: "USD",
+        monto: Number((orden.totalUsd || 0).toFixed(2)),
+        editadoManual: true
+      }];
+
   borradorEdicion = {
+    tasa: tasaRef,
     cliente: orden.cliente || "Sin especificar",
     items: (orden.items || []).map((i) => ({
       ...i,
@@ -944,14 +985,112 @@ function abrirEditorPedido(idx) {
       variante: i.variante || variantePorDefecto(i.id),
       extras: Array.isArray(i.extras) ? [...i.extras] : [],
       descripcion: i.descripcion || ""
-    }))
+    })),
+    pagos: pagosBase
   };
 
   editarTituloNumero.textContent = `#${orden.numero}`;
   editarCliente.value = borradorEdicion.cliente;
   poblarSelectProductosEdicion();
   renderEditorItems();
+  renderEditorPagos();
+  actualizarResumenEdicion();
   modalEditar.classList.remove("oculto");
+}
+
+function renderEditorPagos() {
+  if (!borradorEdicion) return;
+  editarListaPagos.innerHTML = "";
+  const tasaRef = Number(borradorEdicion.tasa) > 0 ? Number(borradorEdicion.tasa) : estado.tasa;
+
+  if (!Array.isArray(borradorEdicion.pagos) || borradorEdicion.pagos.length === 0) {
+    borradorEdicion.pagos = [{
+      id: Date.now(),
+      metodo: METODOS_PAGO[0],
+      moneda: "USD",
+      monto: 0,
+      editadoManual: true
+    }];
+  }
+
+  borradorEdicion.pagos.forEach((pago, idx) => {
+    const fila = construirFilaPagoUI(
+      pago,
+      tasaRef,
+      (tipo) => {
+        if (tipo === "moneda") renderEditorPagos();
+        else actualizarResumenEdicion();
+      },
+      () => {
+        borradorEdicion.pagos.splice(idx, 1);
+        renderEditorPagos();
+        actualizarResumenEdicion();
+      },
+      borradorEdicion.pagos.length > 1
+    );
+    editarListaPagos.appendChild(fila);
+  });
+}
+
+document.getElementById("btn-editar-agregar-pago").addEventListener("click", () => {
+  if (!borradorEdicion) return;
+  const tasaRef = Number(borradorEdicion.tasa) > 0 ? Number(borradorEdicion.tasa) : estado.tasa;
+  const nuevoTotalUsd = borradorEdicion.items.reduce(
+    (acc, it) => acc + (Number(it.precioUsd) || 0) * (Number(it.cantidad) || 0),
+    0
+  );
+  const pagadoUsd = (borradorEdicion.pagos || []).reduce(
+    (acc, p) => acc + pagoAUsdConTasa(p, tasaRef),
+    0
+  );
+  const restanteUsd = Math.max(0, nuevoTotalUsd - pagadoUsd);
+
+  borradorEdicion.pagos.push({
+    id: Date.now() + Math.random(),
+    metodo: "Pago Móvil",
+    moneda: "BS",
+    monto: Number((restanteUsd * tasaRef).toFixed(2)),
+    editadoManual: true
+  });
+  renderEditorPagos();
+  actualizarResumenEdicion();
+});
+
+function actualizarResumenEdicion() {
+  if (!borradorEdicion || indiceEditando === null) return;
+  const ordenOriginal = estado.ventas[indiceEditando];
+  const tasa = Number(borradorEdicion.tasa) > 0 ? Number(borradorEdicion.tasa) : estado.tasa;
+  const nuevoTotalUsd = borradorEdicion.items.reduce(
+    (acc, it) => acc + (Number(it.precioUsd) || 0) * (Number(it.cantidad) || 0),
+    0
+  );
+  const nuevoTotalBs = nuevoTotalUsd * tasa;
+  const pagadoNuevoUsd = (borradorEdicion.pagos || []).reduce(
+    (acc, p) => acc + pagoAUsdConTasa(p, tasa),
+    0
+  );
+  const diferenciaUsd = nuevoTotalUsd - pagadoNuevoUsd;
+  const vueltoNuevoUsd = Math.max(0, -diferenciaUsd);
+  const tieneCxC = (borradorEdicion.pagos || []).some((p) => p.metodo === "Cuentas por Cobrar");
+  const tipoNuevo = resolverTipoServicioItems(borradorEdicion.items);
+  const deltaVentaUsd = nuevoTotalUsd - (Number(ordenOriginal?.totalUsd) || 0);
+
+  editarResumen.innerHTML = `
+    <div>Servicio: <strong>${etiquetaServicio(tipoNuevo)}</strong></div>
+    <div>Nuevo Total: <strong>$${nuevoTotalUsd.toFixed(2)}</strong> (Bs. ${nuevoTotalBs.toFixed(2)}) ${
+      Math.abs(deltaVentaUsd) > 0.005
+        ? `<small>(${deltaVentaUsd > 0 ? "+" : ""}$${deltaVentaUsd.toFixed(2)} vs anterior)</small>`
+        : ""
+    }</div>
+    <div>Pagado en comanda: <strong>$${pagadoNuevoUsd.toFixed(2)}</strong></div>
+    ${
+      vueltoNuevoUsd > 0.02
+        ? `<div class="saldo-vuelto">Vuelto: $${vueltoNuevoUsd.toFixed(2)}</div>`
+        : diferenciaUsd > 0.02
+          ? `<div class="${tieneCxC ? "saldo-ok" : "saldo-falta"}">${tieneCxC ? "Por cobrar" : "Falta por cubrir"}: $${diferenciaUsd.toFixed(2)}</div>`
+          : `<div class="saldo-ok">Pago completo ✓</div>`
+    }
+  `;
 }
 
 function eliminarPedido(idx) {
@@ -966,7 +1105,6 @@ function eliminarPedido(idx) {
   }
 
   estado.ventas.splice(idx, 1);
-  // Nota: NO se modifica estado.correlativo para mantener el salto de número
   guardarEstado();
 
   if (ultimaOrdenRegistrada && ultimaOrdenRegistrada.numero === orden.numero) {
@@ -1062,6 +1200,7 @@ function renderEditorItems() {
           else it.extras.push(ext);
         }
         renderEditorItems();
+        actualizarResumenEdicion();
       });
     });
 
@@ -1074,27 +1213,6 @@ function renderEditorItems() {
       });
     });
   }
-
-  const ordenOriginal = estado.ventas[indiceEditando];
-  const tasa = Number(ordenOriginal?.tasa) > 0 ? Number(ordenOriginal.tasa) : estado.tasa;
-  const nuevoTotalUsd = borradorEdicion.items.reduce(
-    (acc, it) => acc + (Number(it.precioUsd) || 0) * (Number(it.cantidad) || 0),
-    0
-  );
-  const nuevoTotalBs = nuevoTotalUsd * tasa;
-  const pagadoAnteriorUsd = (ordenOriginal?.pagos || []).reduce((acc, p) => acc + (Number(p.usd) || 0), 0);
-  const diferenciaUsd = nuevoTotalUsd - pagadoAnteriorUsd;
-
-  const tipoNuevo = resolverTipoServicioItems(borradorEdicion.items);
-  editarResumen.innerHTML = `
-    <div>Servicio: <strong>${etiquetaServicio(tipoNuevo)}</strong></div>
-    <div>Nuevo Total: <strong>$${nuevoTotalUsd.toFixed(2)}</strong> (Bs. ${nuevoTotalBs.toFixed(2)})</div>
-    ${
-      diferenciaUsd > 0.02
-        ? `<div class="saldo-falta">Falta por cubrir vs pago anterior: $${diferenciaUsd.toFixed(2)}</div>`
-        : ""
-    }
-  `;
 }
 
 document.getElementById("btn-editar-agregar-item").addEventListener("click", () => {
@@ -1138,6 +1256,7 @@ document.getElementById("btn-editar-agregar-item").addEventListener("click", () 
     }
   }
   renderEditorItems();
+  actualizarResumenEdicion();
 });
 
 document.getElementById("btn-guardar-edicion").addEventListener("click", () => {
@@ -1156,11 +1275,42 @@ document.getElementById("btn-guardar-edicion").addEventListener("click", () => {
   );
   const nuevoTotalBs = Number((nuevoTotalUsd * tasa).toFixed(2));
 
+  const pagosValidos = (borradorEdicion.pagos || [])
+    .map((p) => {
+      const usd = Number(pagoAUsdConTasa(p, tasa).toFixed(2));
+      const bs = Number((usd * tasa).toFixed(2));
+      return {
+        metodo: p.metodo,
+        moneda: p.moneda,
+        montoOriginal: Number(p.monto) || 0,
+        usd,
+        bs
+      };
+    })
+    .filter((p) => p.usd > 0);
+
+  if (pagosValidos.length === 0) {
+    alert("Ingresa al menos un monto de pago válido mayor a 0.");
+    return;
+  }
+
+  const pagadoUsd = pagosValidos.reduce((acc, p) => acc + p.usd, 0);
+  const diferenciaUsd = nuevoTotalUsd - pagadoUsd;
+  const tieneCxC = pagosValidos.some((p) => p.metodo === "Cuentas por Cobrar");
+
+  if (diferenciaUsd > 0.02 && !tieneCxC) {
+    alert(`Falta por cubrir $${diferenciaUsd.toFixed(2)}. Agrega o ajusta una forma de pago o usa Cuentas por Cobrar.`);
+    return;
+  }
+
   orden.cliente = editarCliente.value.trim() || "Sin especificar";
   orden.items = borradorEdicion.items.map((it) => ({ ...it }));
   orden.tipoServicio = resolverTipoServicioItems(orden.items);
   orden.totalUsd = nuevoTotalUsd;
   orden.totalBs = nuevoTotalBs;
+  orden.pagos = pagosValidos;
+  orden.metodoPago = pagosValidos.map((p) => p.metodo).join(" + ");
+  orden.vueltoUsd = Number(Math.max(0, -diferenciaUsd).toFixed(2));
 
   guardarEstado();
   if (ultimaOrdenRegistrada && ultimaOrdenRegistrada.numero === orden.numero) {
@@ -1172,6 +1322,9 @@ document.getElementById("btn-guardar-edicion").addEventListener("click", () => {
   indiceEditando = null;
   borradorEdicion = null;
   pintarPedidosDelDia();
+  if (!reporteCierre.classList.contains("oculto")) {
+    pintarResumenCierre();
+  }
 });
 
 document.getElementById("btn-cancelar-edicion").addEventListener("click", () => {
@@ -1386,7 +1539,11 @@ function generarPdfCierre() {
   try {
     const { porMetodo, totalVueltoUsd, totalVueltoBs } = obtenerTotalesPorMetodo();
     const ahora = new Date();
-    const fecha = ahora.toISOString().slice(0, 10);
+    const fecha = [
+      ahora.getFullYear(),
+      String(ahora.getMonth() + 1).padStart(2, "0"),
+      String(ahora.getDate()).padStart(2, "0")
+    ].join("-");
     const hora = ahora.toLocaleTimeString("es-VE");
 
     let totalVentasUsd = 0;
@@ -1605,6 +1762,7 @@ const BT_PRINTER_STATE = {
 };
 
 const ANCHO_TICKET_SEGURO = 28;
+const ANCHO_TICKET_GRANDE = 16;
 
 function encodeAsciiEscPos(str = "") {
   const clean = String(str)
@@ -1652,7 +1810,7 @@ function buildOrderEscPosPackets(orden = {}) {
   const pushLinePacket = (texto = "", opts = {}) => {
     const {
       bold = false,
-      sizeMode = 0x00, // 0x00 normal, 0x01 doble alto (intermedio), 0x11 doble ancho+alto
+      sizeMode = 0x00, // 0x00 normal, 0x01 doble alto, 0x11 doble ancho+alto
       align = 0
     } = opts;
 
@@ -1703,8 +1861,8 @@ function buildOrderEscPosPackets(orden = {}) {
       const nombre = item.nombre ?? item.name ?? "Producto";
       const tag = tipoSrv !== "mixto" ? "" : item.servicio === "llevar" ? " [LLEVAR]" : " [AQUI]";
       pushLinePacket(`ITEM ${idx + 1}:${tag}`, { bold: false });
-      envolverLineas(`${qty}x ${nombre}`, ANCHO_TICKET_SEGURO).forEach((l) =>
-        pushLinePacket(l, { bold: true, sizeMode: 0x01 })
+      envolverLineas(`${qty}x ${nombre}`, ANCHO_TICKET_GRANDE).forEach((l) =>
+        pushLinePacket(l, { bold: true, sizeMode: 0x11 })
       );
       if (item.variante) {
         envolverLineas(`TIPO: ${item.variante}`, ANCHO_TICKET_SEGURO).forEach((l) =>
