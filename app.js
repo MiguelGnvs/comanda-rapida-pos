@@ -103,6 +103,7 @@ let imprimiendoBT = false;
 let indiceEditando = null;
 let borradorEdicion = null;
 let destinoEdicionOtro = false;
+let cierreDesbloqueado = false;
 
 const elProductos = document.getElementById("lista-productos");
 const elCarrito = document.getElementById("lista-carrito");
@@ -1125,7 +1126,7 @@ function eliminarPedido(idx) {
   }
 
   pintarPedidosDelDia();
-  if (!reporteCierre.classList.contains("oculto")) {
+  if (cierreDesbloqueado && !reporteCierre.classList.contains("oculto")) {
     pintarResumenCierre();
   }
   alert(`Comanda #${orden.numero} eliminada. El monto fue descontado del total del día.`);
@@ -1334,7 +1335,7 @@ document.getElementById("btn-guardar-edicion").addEventListener("click", () => {
   borradorEdicion = null;
   sincronizarScrollBodyModales();
   pintarPedidosDelDia();
-  if (!reporteCierre.classList.contains("oculto")) {
+  if (cierreDesbloqueado && !reporteCierre.classList.contains("oculto")) {
     pintarResumenCierre();
   }
 });
@@ -1411,7 +1412,7 @@ document.getElementById("btn-cerrar-pedidos").addEventListener("click", () => {
 });
 
 // =========================================================
-// MODAL: CIERRE DEL DIA
+// MODAL: CIERRE DEL DIA (PROTEGIDO CON CLAVE)
 // =========================================================
 const modalCierre = document.getElementById("modal-cierre");
 const pasoPin = document.getElementById("paso-pin");
@@ -1424,15 +1425,23 @@ if (inputPin) {
   inputPin.setAttribute("pattern", "[0-9]*");
 }
 
-document.getElementById("btn-abrir-cierre").addEventListener("click", () => {
+function bloquearCierre() {
+  cierreDesbloqueado = false;
   inputPin.value = "";
+  resumenMetodos.innerHTML = "";
   pasoPin.classList.remove("oculto");
   reporteCierre.classList.add("oculto");
+}
+
+document.getElementById("btn-abrir-cierre").addEventListener("click", () => {
+  bloquearCierre();
   modalCierre.classList.remove("oculto");
   sincronizarScrollBodyModales();
+  inputPin.focus();
 });
 
 document.getElementById("btn-cerrar-modal").addEventListener("click", () => {
+  bloquearCierre();
   modalCierre.classList.add("oculto");
   sincronizarScrollBodyModales();
 });
@@ -1440,12 +1449,21 @@ document.getElementById("btn-cerrar-modal").addEventListener("click", () => {
 document.getElementById("btn-validar-pin").addEventListener("click", () => {
   const pinIngresado = inputPin.value.trim();
   if (pinIngresado !== CLAVE_CIERRE) {
+    cierreDesbloqueado = false;
+    reporteCierre.classList.add("oculto");
     alert("Clave incorrecta.");
     return;
   }
+  cierreDesbloqueado = true;
   pasoPin.classList.add("oculto");
   reporteCierre.classList.remove("oculto");
   pintarResumenCierre();
+});
+
+inputPin.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    document.getElementById("btn-validar-pin").click();
+  }
 });
 
 function obtenerTotalesPorMetodo() {
@@ -1515,6 +1533,7 @@ function obtenerTotalesPorMetodo() {
 }
 
 function pintarResumenCierre() {
+  if (!cierreDesbloqueado) return;
   const { porMetodo, totalVueltoUsd, totalVueltoBs } = obtenerTotalesPorMetodo();
   let html = "<ul>";
   let granTotalNetoUsd = 0;
@@ -1553,6 +1572,11 @@ function escaparPdf(texto) {
 }
 
 function generarPdfCierre() {
+  if (!cierreDesbloqueado || reporteCierre.classList.contains("oculto")) {
+    alert("Debes ingresar la clave de cierre para descargar el PDF.");
+    return;
+  }
+
   try {
     const { porMetodo, totalVueltoUsd, totalVueltoBs } = obtenerTotalesPorMetodo();
     const ahora = new Date();
@@ -1743,6 +1767,10 @@ function generarPdfCierre() {
 document.getElementById("btn-descargar-pdf").addEventListener("click", generarPdfCierre);
 
 document.getElementById("btn-nuevo-dia").addEventListener("click", () => {
+  if (!cierreDesbloqueado) {
+    alert("Debes ingresar la clave de cierre.");
+    return;
+  }
   if (!confirm("¿Seguro que deseas borrar todas las ventas del día y empezar de cero?")) return;
   estado.ventas = [];
   estado.correlativo = 1;

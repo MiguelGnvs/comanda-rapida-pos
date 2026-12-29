@@ -387,7 +387,7 @@ button {
   max-width: 560px;
   max-height: 90dvh;
   border-radius: 10px;
-  padding: 18px;
+  padding: 20px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -395,7 +395,7 @@ button {
 }
 
 .modal-contenido > h2 {
-  margin: 0 0 10px 0;
+  margin: 0 0 12px 0;
   flex-shrink: 0;
 }
 
@@ -503,16 +503,22 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 10px;
+}
+
+.oculto {
+  display: none !important;
 }
 
 #modal-cierre .modal-contenido > #btn-cerrar-modal,
 #modal-pedidos .modal-contenido > #btn-cerrar-pedidos {
-  margin-top: 10px;
+  margin-top: 12px;
   flex-shrink: 0;
   width: 100%;
 }
 
 #modal-editar-pedido .modal-pie-fijo .acciones-cierre {
+  margin-top: 0;
   display: grid;
   grid-template-columns: 1.4fr 1fr;
   gap: 10px;
