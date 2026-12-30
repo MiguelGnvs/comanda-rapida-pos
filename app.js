@@ -31,6 +31,7 @@ const EXTRAS_PERRO = [
 ];
 
 const EXTRAS_HAMBURGUESA = [
+  "Sin papas",
   "Sin queso",
   "Sin tocineta",
   "Sin huevo",
@@ -43,12 +44,20 @@ const EXTRAS_HAMBURGUESA = [
   "En pan de jumbo"
 ];
 
+function esBebida(id) {
+  return id === 10 || id === 11;
+}
+
 function esPerroCaliente(id) {
   return id >= 1 && id <= 6;
 }
 
 function esHamburguesa(id) {
   return id === 7 || id === 8 || id === 9;
+}
+
+function soportaNotaOtros(id) {
+  return !esBebida(id);
 }
 
 function obtenerClaseCategoria(prod) {
@@ -199,8 +208,9 @@ function consolidarCarrito(lista) {
     const srv = it.servicio === "llevar" ? "llevar" : "aqui";
     const varnt = it.variante || "";
     const extras = Array.isArray(it.extras) ? [...it.extras].sort().join(",") : "";
+    const nota = (it.notaOtros || "").trim();
     const desc = (it.descripcion || "").trim();
-    const key = `${it.id}|${it.nombre}|${srv}|${varnt}|${extras}|${desc}|${Number(it.precioUsd) || 0}`;
+    const key = `${it.id}|${it.nombre}|${srv}|${varnt}|${extras}|${nota}|${desc}|${Number(it.precioUsd) || 0}`;
     if (mapa.has(key)) {
       mapa.get(key).cantidad += Number(it.cantidad) || 1;
     } else {
@@ -210,6 +220,7 @@ function consolidarCarrito(lista) {
         servicio: srv,
         variante: varnt,
         extras: Array.isArray(it.extras) ? [...it.extras] : [],
+        notaOtros: nota,
         descripcion: desc
       });
     }
@@ -491,6 +502,7 @@ document.getElementById("btn-confirmar-otro").addEventListener("click", () => {
     cantidad: 1,
     variante: "",
     extras: [],
+    notaOtros: "",
     descripcion
   };
 
@@ -528,13 +540,14 @@ function agregarAlCarrito(prod) {
   const servicioItem = siguienteServicioParaNuevoItem();
   const variante = variantePorDefecto(prod.id);
 
-  if (variante || obtenerExtrasDisponibles(prod.id).length > 0) {
+  if (variante || obtenerExtrasDisponibles(prod.id).length > 0 || soportaNotaOtros(prod.id)) {
     estado.carrito.push({
       ...prod,
       cantidad: 1,
       servicio: servicioItem,
       variante,
       extras: [],
+      notaOtros: "",
       descripcion: ""
     });
   } else {
@@ -543,6 +556,7 @@ function agregarAlCarrito(prod) {
         item.id === prod.id &&
         (item.servicio || "aqui") === servicioItem &&
         !item.variante &&
+        !item.notaOtros &&
         !item.descripcion
     );
     if (existente) {
@@ -554,6 +568,7 @@ function agregarAlCarrito(prod) {
         servicio: servicioItem,
         variante: "",
         extras: [],
+        notaOtros: "",
         descripcion: ""
       });
     }
@@ -606,15 +621,37 @@ function alternarExtraItem(idx, extra) {
   renderCarrito();
 }
 
-function renderExtrasChips(opciones, listaExtras = [], onClickExpr) {
+function editarNotaOtrosCarrito(idx) {
+  const item = estado.carrito[idx];
+  if (!item || !soportaNotaOtros(item.id)) return;
+  const actual = item.notaOtros || "";
+  const nueva = prompt(
+    `Nota específica ("Otros") para ${item.nombre}:\n(Déjalo vacío para quitar la nota)`,
+    actual
+  );
+  if (nueva === null) return;
+  item.notaOtros = nueva.trim();
+  renderCarrito();
+}
+
+function renderExtrasChips(opciones, listaExtras = [], onClickExpr, opts = {}) {
+  const { incluirOtros = false, notaOtros = "", onOtrosClickExpr = "" } = opts;
+  const tieneNota = Boolean((notaOtros || "").trim());
+  const botonesExtras = opciones
+    .map((ext) => {
+      const activa = listaExtras.includes(ext);
+      return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" onclick="${onClickExpr(ext)}">${ext}</button>`;
+    })
+    .join("");
+
+  const botonOtros = incluirOtros
+    ? `<button type="button" class="chip-extra ${tieneNota ? "activo" : ""}" onclick="${onOtrosClickExpr}">${tieneNota ? `Otros: ${notaOtros}` : "Otros"}</button>`
+    : "";
+
   return `
     <div class="extras-grid">
-      ${opciones
-        .map((ext) => {
-          const activa = listaExtras.includes(ext);
-          return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" onclick="${onClickExpr(ext)}">${ext}</button>`;
-        })
-        .join("")}
+      ${botonesExtras}
+      ${botonOtros}
     </div>
   `;
 }
@@ -628,6 +665,7 @@ function renderCarrito() {
       const srv = item.servicio === "llevar" ? "llevar" : "aqui";
       const opts = obtenerOpcionesVariante(item.id);
       const extrasDisp = obtenerExtrasDisponibles(item.id);
+      const conOtros = soportaNotaOtros(item.id);
       const li = document.createElement("li");
       li.className = "carrito-item";
 
@@ -640,11 +678,16 @@ function renderCarrito() {
       }
 
       const extrasHtml =
-        extrasDisp.length > 0
+        extrasDisp.length > 0 || conOtros
           ? renderExtrasChips(
               extrasDisp,
               item.extras || [],
-              (ext) => `alternarExtraItem(${idx}, '${ext.replace(/'/g, "\\'")}')`
+              (ext) => `alternarExtraItem(${idx}, '${ext.replace(/'/g, "\\'")}')`,
+              {
+                incluirOtros: conOtros,
+                notaOtros: item.notaOtros || "",
+                onOtrosClickExpr: `editarNotaOtrosCarrito(${idx})`
+              }
             )
           : "";
 
@@ -807,8 +850,9 @@ function formatoItemLinea(item) {
   const varTxt = item.variante ? ` (${item.variante})` : "";
   const extrasArr = Array.isArray(item.extras) ? item.extras : [];
   const extrasTxt = extrasArr.length > 0 ? ` — ${extrasArr.join(", ")}` : "";
+  const notaTxt = item.notaOtros ? ` [Otros: ${item.notaOtros}]` : "";
   const descTxt = item.descripcion ? ` [${item.descripcion}]` : "";
-  return `${item.cantidad}x ${item.nombre}${varTxt}${extrasTxt}${descTxt}`;
+  return `${item.cantidad}x ${item.nombre}${varTxt}${extrasTxt}${notaTxt}${descTxt}`;
 }
 
 function construirTextoComandaTablet(orden) {
@@ -880,6 +924,7 @@ function registrarPedido() {
     servicio: i.servicio || "aqui",
     variante: i.variante || variantePorDefecto(i.id),
     extras: Array.isArray(i.extras) ? [...i.extras] : [],
+    notaOtros: (i.notaOtros || "").trim(),
     descripcion: (i.descripcion || "").trim()
   }));
 
@@ -1005,6 +1050,7 @@ function abrirEditorPedido(idx) {
       servicio: i.servicio || "aqui",
       variante: i.variante || variantePorDefecto(i.id),
       extras: Array.isArray(i.extras) ? [...i.extras] : [],
+      notaOtros: i.notaOtros || "",
       descripcion: i.descripcion || ""
     })),
     pagos: pagosBase
@@ -1179,6 +1225,7 @@ function renderEditorItems() {
       const srv = item.servicio === "llevar" ? "llevar" : "aqui";
       const opts = obtenerOpcionesVariante(item.id);
       const extrasDisp = obtenerExtrasDisponibles(item.id);
+      const conOtros = soportaNotaOtros(item.id);
       const fila = document.createElement("div");
       fila.className = "editar-item-fila";
 
@@ -1191,7 +1238,7 @@ function renderEditorItems() {
       }
 
       const extrasHtml =
-        extrasDisp.length > 0
+        extrasDisp.length > 0 || conOtros
           ? `
             <div class="extras-grid">
               ${extrasDisp
@@ -1200,6 +1247,11 @@ function renderEditorItems() {
                   return `<button type="button" class="chip-extra ${activa ? "activo" : ""}" data-act="ext" data-i="${i}" data-ext="${ext}">${ext}</button>`;
                 })
                 .join("")}
+              ${
+                conOtros
+                  ? `<button type="button" class="chip-extra ${item.notaOtros ? "activo" : ""}" data-act="otros" data-i="${i}">${item.notaOtros ? `Otros: ${item.notaOtros}` : "Otros"}</button>`
+                  : ""
+              }
             </div>
           `
           : "";
@@ -1246,6 +1298,14 @@ function renderEditorItems() {
           const pos = it.extras.indexOf(ext);
           if (pos >= 0) it.extras.splice(pos, 1);
           else it.extras.push(ext);
+        } else if (act === "otros") {
+          const nueva = prompt(
+            `Nota específica ("Otros") para ${it.nombre}:\n(Déjalo vacío para quitar la nota)`,
+            it.notaOtros || ""
+          );
+          if (nueva !== null) {
+            it.notaOtros = nueva.trim();
+          }
         }
         renderEditorItems();
         actualizarResumenEdicion();
@@ -1277,18 +1337,24 @@ document.getElementById("btn-editar-agregar-item").addEventListener("click", () 
   const srvDef = resolverTipoServicioItems(borradorEdicion.items) === "llevar" ? "llevar" : "aqui";
   const variante = variantePorDefecto(prod.id);
 
-  if (variante || obtenerExtrasDisponibles(prod.id).length > 0) {
+  if (variante || obtenerExtrasDisponibles(prod.id).length > 0 || soportaNotaOtros(prod.id)) {
     borradorEdicion.items.push({
       ...prod,
       cantidad: 1,
       servicio: srvDef,
       variante,
       extras: [],
+      notaOtros: "",
       descripcion: ""
     });
   } else {
     const existente = borradorEdicion.items.find(
-      (it) => it.id === prod.id && (it.servicio || "aqui") === srvDef && !it.variante && !it.descripcion
+      (it) =>
+        it.id === prod.id &&
+        (it.servicio || "aqui") === srvDef &&
+        !it.variante &&
+        !it.notaOtros &&
+        !it.descripcion
     );
     if (existente) {
       existente.cantidad += 1;
@@ -1299,6 +1365,7 @@ document.getElementById("btn-editar-agregar-item").addEventListener("click", () 
         servicio: srvDef,
         variante: "",
         extras: [],
+        notaOtros: "",
         descripcion: ""
       });
     }
@@ -1976,6 +2043,11 @@ function buildOrderEscPosPackets(orden = {}) {
       if (Array.isArray(item.extras) && item.extras.length > 0) {
         envolverLineas(`EXTRAS: ${item.extras.join(", ")}`, ANCHO_TICKET_SEGURO).forEach((l) =>
           pushLinePacket(l, { bold: true })
+        );
+      }
+      if (item.notaOtros) {
+        envolverLineas(`NOTA: ${item.notaOtros}`, ANCHO_TICKET_SEGURO).forEach((l) =>
+          pushLinePacket(l, { bold: true, sizeMode: 0x01 })
         );
       }
       if (item.descripcion) {

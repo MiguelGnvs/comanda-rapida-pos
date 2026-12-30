@@ -1,4 +1,4 @@
-const CACHE_NAME = "pos-cache-v24";
+const CACHE_NAME = "pos-cache-v25";
 const ARCHIVOS = [
   "./",
   "./index.html",
